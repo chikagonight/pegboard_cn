@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as layout from '../extension2/layout.mjs';
+import * as layout from '../pegboard_cn/layout.mjs';
 
 const index = (x, y) => y * layout.side + x;
 const widget = (id, x, y, width, height) => ({ id, position: index(x, y), width, height });

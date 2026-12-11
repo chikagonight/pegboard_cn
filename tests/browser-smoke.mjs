@@ -5,7 +5,7 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-const source = new URL('../extension2/', import.meta.url);
+const source = new URL('../pegboard_cn/', import.meta.url);
 const manifest = JSON.parse(await readFile(new URL('manifest.json', source), 'utf8'));
 assert.equal(manifest.manifest_version, 3, 'Manifest V3 new-tab registration is missing');
 assert.equal(manifest.chrome_url_overrides?.newtab, 'dashboard.html');
@@ -14,8 +14,9 @@ const harness = `<!doctype html><meta charset=utf-8><output id=result>WAITING</o
 const frame = document.querySelector('#app');
 const loaded = () => new Promise(resolve => frame.addEventListener('load', resolve, {once:true}));
 const until = async (check) => {
+  const timeout = new Error("Timed out waiting for " + check);
   for(let i=0;i<100;i++){if(check()) return; await new Promise(r=>setTimeout(r,25));}
-  throw Error('Timed out waiting for dashboard state');
+  throw timeout;
 };
 try {
   localStorage.dashboard = JSON.stringify({
@@ -39,6 +40,7 @@ try {
   const updateLink = doc.querySelector('#update-link');
   await until(() => !updateLink.hidden);
   if (!doc.querySelector('#update-status').textContent.includes('0.4.10') ||
+      !doc.querySelector('#update-status').textContent.includes('pegboard_cn') ||
       !updateLink.href.endsWith('/releases/download/v0.4.10/extension_archive.zip') ||
       frame.contentWindow.updateChecks !== 1) throw Error('The update menu did not offer the newer release archive');
   frame.contentWindow.latestReleaseMissing = true;
@@ -541,18 +543,134 @@ try {
       for (const id of Object.keys(fixture)) checkTextFits(textCard(id));
     }
   }
+  frame.width = 720; frame.height = 480;
+  toggleLayout();
+  openSettings();
+  doc.querySelector('#add-widget').click();
+  const rateForm = doc.querySelector('#shortcut-form');
+  rateForm.elements.widgetType.value = 'rates';
+  rateForm.elements.widgetType.dispatchEvent(new view.Event('change', {bubbles:true}));
+  const rateCard = () => doc.querySelector('#board .rates-card');
+  const pairs = () => [...doc.querySelectorAll('#rate-pairs .rate-pair')];
+  if (pairs().length !== 3 || doc.querySelector('#rates-fields').hidden) throw Error('Rate pair settings did not open');
+  rateForm.requestSubmit();
+  await until(() => rateCard()?.querySelector('.rates-access:not([hidden])'));
+  const dimensions = size(rateCard());
+  if (tile(rateCard()).style.gridColumnEnd !== 'span 2' || tile(rateCard()).style.gridRowEnd !== 'span 2') throw Error('Rates widget did not start at 2×2');
+  const access = rateCard().querySelector('.rates-access');
+  if (access.getBoundingClientRect().bottom > rateCard().getBoundingClientRect().bottom) throw Error('Access button is clipped');
+  if (frame.contentWindow.rateRequests.length) throw Error('Rates were fetched before permission');
+  access.click();
+  const displayedRate = pair => [...rateCard().querySelectorAll('dt')].find(label => label.textContent === pair)?.nextElementSibling.textContent;
+  const number = pair => Number(displayedRate(pair)?.replace(/\\s/g, '').replace(',', '.'));
+  await until(() => number('USD/RUB') === 100 && number('EUR/RUB') === 110 && number('BTC/USD') === 50000);
+  if (frame.contentWindow.rateRequests.length !== 2) throw Error('Providers were not shared across pairs');
+  toggleLayout();
+  const rateResize = tile(rateCard()).querySelector('.resize-handle');
+  for (const key of ['ArrowLeft', 'ArrowUp']) rateResize.dispatchEvent(new view.KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+  await until(() => doc.querySelector('#status').textContent.length > 0);
+  if (size(rateCard()) !== dimensions) throw Error('Keyboard resized the rates widget below its minimum');
+  action(rateCard(), 'Изменить').click();
+  if (pairs()[2].querySelector('select').value !== 'BTC') throw Error('Rates settings did not prefill the saved pairs');
+  pairs()[2].querySelectorAll('select')[1].value = 'RUB';
+  doc.querySelector('#add-rate-pair').click();
+  pairs().at(-1).querySelector('select').value = 'ETH';
+  rateForm.requestSubmit();
+  await until(() => number('BTC/RUB') === 5000000 && number('ETH/EUR') === 1818.182);
+  const position = cell(rateCard());
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(rateCard);
+  if (cell(rateCard()) !== position || size(rateCard()) !== dimensions || displayedRate('BTC/RUB') === undefined) throw Error('Rates settings or geometry did not survive reload');
+  toggleLayout();
+  action(rateCard(), 'Удалить').click();
+  doc.querySelector('#delete-confirm').click();
+  await until(() => !rateCard());
+  toggleLayout();
+  openSettings();
+  doc.querySelector('#add-widget').click();
+  const playerForm = doc.querySelector('#shortcut-form');
+  playerForm.elements.widgetType.value = 'player';
+  playerForm.elements.widgetType.dispatchEvent(new view.Event('change', {bubbles:true}));
+  const playlist = playerForm.elements.playlist;
+  playlist.value = 'https://example.net/playlist?list=PLExample12345';
+  playerForm.requestSubmit();
+  await until(() => doc.querySelector('#form-error').textContent.includes('YouTube'));
+  playlist.value = 'https://music.youtube.com/playlist?list=PLExample12345&si=example';
+  playerForm.requestSubmit();
+  frame.height = 600;
+  const playerCard = () => doc.querySelector('#board .player-card');
+  const playerFrame = () => playerCard()?.querySelector('.player-video iframe');
+  const playerButton = () => playerCard().querySelector('[data-play]');
+  const command = name => playerCard().querySelector('[data-' + name + ']');
+  const rows = () => [...playerCard().querySelectorAll('.player-tracks button')];
+  await until(playerCard);
+  if (playerFrame() || doc.querySelector('#player-dialog')) throw Error('The board must have an inline player that connects on demand');
+  view.denyPermissions = true;
+  playerButton().click();
+  await until(() => playerCard().querySelector('.player-status').textContent.includes('не выдан'));
+  if (playerFrame()) throw Error('YouTube loaded after denial');
+  view.denyPermissions = false;
+  playerButton().click();
+  try {
+    await until(() => rows().length === 3);
+  } catch (error) {
+    throw Error(error.message + ' / ' + playerCard().querySelector('.player-status').textContent + ' / frame: ' + Boolean(playerFrame()));
+  }
+  await until(() => rows()[0].textContent === 'Первый тестовый трек');
+  const startedFrame = playerFrame();
+  const embed = new URL(new URL(startedFrame.src).searchParams.get('src'));
+  if (embed.origin !== 'https://www.youtube.com' || embed.searchParams.get('list') !== 'PLExample12345' ||
+      embed.searchParams.get('enablejsapi') !== '1' || embed.searchParams.get('autoplay') ||
+      embed.searchParams.get('si')) throw Error('Unexpected YouTube embed URL');
+  const { width: playerWidth, height: playerHeight } = startedFrame.getBoundingClientRect();
+  if (playerWidth !== 200 || playerHeight !== 200) throw Error('Expected compact 200×200 YouTube viewport');
+  const rule = view.playerRules[0];
+  if (rule.condition.initiatorDomains[0] !== view.chrome.runtime.id || rule.condition.resourceTypes.join() !== 'sub_frame' ||
+      !embed.href.startsWith(rule.condition.urlFilter.slice(1)) ||
+      'https://www.youtube.com/watch?v=test'.startsWith(rule.condition.urlFilter.slice(1))) throw Error('YouTube rule does not match only embedded player requests');
+  playerButton().click();
+  await until(() => playerButton().title === 'Пауза');
+  command('next').click();
+  await until(() => rows()[1].hasAttribute('aria-current'));
+  command('previous').click();
+  await until(() => rows()[0].hasAttribute('aria-current'));
+  rows()[2].click();
+  await until(() => rows()[2].hasAttribute('aria-current'));
+  command('seek').value = '78';
+  command('seek').dispatchEvent(new view.Event('change', {bubbles:true}));
+  await until(() => playerCard().querySelector('[data-elapsed]').textContent === '1:18');
+  command('volume').value = '46';
+  command('volume').dispatchEvent(new view.Event('input', {bubbles:true}));
+  await until(() => playerCard().querySelector('[data-duration]').textContent === '3:00');
+  playerButton().click();
+  await until(() => playerButton().title === 'Воспроизвести');
+  toggleLayout();
+  if (playerFrame() !== startedFrame) throw Error('Layout mode recreated the running iframe');
+  toggleLayout();
+  command('player-settings').click();
+  if (playlist.value !== 'https://www.youtube.com/playlist?list=PLExample12345') throw Error('Player settings did not prefill the saved playlist');
+  playlist.value = 'https://youtu.be/example?list=PLReplacement123';
+  playerForm.requestSubmit();
+  await until(() => !playerFrame());
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(playerCard);
+  playerButton().click();
+  await until(() => playerFrame()?.src.includes('PLReplacement123'));
   document.querySelector('#result').textContent='PASS';
 } catch(error) { document.querySelector('#result').textContent='FAIL: '+error.message; }
+await fetch('/result', {method:'POST', body:document.querySelector('#result').textContent});
 </script>`;
 const bridge = `window.updateChecks = 0;
 window.optionalHostPermissions = ['http://*/*', 'https://*/*'];
 window.serviceChecks = [];
+window.rateRequests = [];
 const serviceOrigins = new Set();
 const permissionAdded = new Set(), permissionRemoved = new Set();
 const permissions = {
   async contains({origins}) { return origins.every(origin => serviceOrigins.has(origin)); },
   async request({origins}) {
     if (window.permissionRequestError) throw Error(window.permissionRequestError);
+    if (window.denyPermissions) return false;
     window.requestedServiceOrigins = origins;
     for (const origin of origins) serviceOrigins.add(origin);
     for (const notify of permissionAdded) notify({origins});
@@ -572,20 +690,69 @@ window.fetch = async (url, options) => {
     window.serviceChecks.push(url);
     return new Response(null, {status: url.endsWith('/moved') ? 503 : 204});
   }
+  if (new URL(url).pathname === '/oembed') {
+    const video = new URL(url).searchParams.get('url');
+    return Response.json({title:video.endsWith('ExampleVid1') ? 'Первый тестовый трек' : 'Тестовый трек'});
+  }
+  if (['www.cbr.ru', 'api.coinbase.com'].includes(new URL(url).hostname)) {
+    if (!serviceOrigins.has(new URL(url).origin + '/*')) throw Error('Missing rate provider grant');
+    window.rateRequests.push(url);
+    if (new URL(url).hostname === 'api.coinbase.com') {
+      return Response.json({data:{currency:'USD', rates:{BTC:'0.00002', ETH:'0.0005'}}});
+    }
+    return new Response('<ValCurs Date="11.12.2026"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>100,0000</Value></Valute><Valute><CharCode>EUR</CharCode><Nominal>10</Nominal><Value>1100,0000</Value></Valute></ValCurs>');
+  }
   if (url !== 'https://api.github.com/repos/chikagonight/pegboard_cn/releases/latest') throw Error('Unexpected request: ' + url);
   window.updateChecks++;
   if (window.latestReleaseMissing) return new Response(null, {status:404});
   return Response.json({tag_name:'v0.4.10', assets:[{name:'extension_archive.zip'}]});
 };
-Object.defineProperty(window, 'chrome', {value: {permissions, runtime: {
-getManifest: () => ({version:'0.4.9', optional_host_permissions: window.optionalHostPermissions}), getURL: path => new URL(path, location.origin).href}, storage: {local: {
+Object.defineProperty(window, 'chrome', {value: {permissions, declarativeNetRequest: {
+async updateSessionRules({addRules}) { window.playerRules = addRules ?? []; }
+}, runtime: {
+id: 'abcdefghijklmnopabcdefghijklmnop', getManifest: () => ({version:'0.4.9', optional_host_permissions: window.optionalHostPermissions}), getURL: path => new URL(path, location.origin).href}, storage: {local: {
 async get(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); return key===null ? state : {[key]:state[key]}; },
 async set(items) { localStorage.dashboard=JSON.stringify({...JSON.parse(localStorage.dashboard ?? '{}'), ...items}); },
 async remove(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); delete state[key]; localStorage.dashboard=JSON.stringify(state); }
 }, onChanged: {addListener() {}}}}});`;
+const youtubeFixture = `const playlist = ['ExampleVid1', 'ExampleVid2', 'ExampleVid3'];
+let index = 0, currentTime = 0, volume = 100, playerState = 5;
+const publish = (event, id, type) => event.source.postMessage(JSON.stringify({
+  id, event: type, info: { playlist, playlistIndex: index, currentTime, volume, playerState, duration: volume === 46 ? 180 : 240 },
+}), event.origin);
+window.addEventListener('message', event => {
+  if (event.source !== parent || event.origin !== location.origin) return;
+  const message = JSON.parse(event.data);
+  if (message.event === 'listening') {
+    publish(event, message.id, 'initialDelivery');
+    return;
+  }
+  if (message.event !== 'command') return;
+  const value = message.args[0];
+  switch (message.func) {
+    case 'nextVideo': index++; currentTime = 0; playerState = 1; break;
+    case 'previousVideo': index--; currentTime = 0; playerState = 1; break;
+    case 'playVideoAt': index = value; currentTime = 0; playerState = 1; break;
+    case 'playVideo': playerState = 1; break;
+    case 'pauseVideo': playerState = 2; break;
+    case 'seekTo': currentTime = value; break;
+    case 'setVolume': volume = value; break;
+    default: return;
+  }
+  publish(event, message.id, 'infoDelivery');
+});`;
+const result = Promise.withResolvers();
 const server = createServer(async (req, res) => {
   try {
+    if (req.url === '/result' && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      res.writeHead(204).end();
+      result.resolve(body);
+      return;
+    }
     if (req.url === '/') return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(harness);
+    if (req.url === '/youtube-fixture.js') return res.writeHead(200, {'Content-Type':'text/javascript'}).end(youtubeFixture);
     if (req.url === '/bridge.js') return res.writeHead(200, {'Content-Type':'text/javascript'}).end(bridge);
     if (req.url === '/favicon.ico' && !req.headers.referer) {
       return res.writeHead(200, {'Content-Type':'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"><path d="M0 0h3v3H0z"/></svg>');
@@ -598,27 +765,39 @@ const server = createServer(async (req, res) => {
       const icon = await readFile(new URL('icons/shortcut-fallback.svg', source));
       return res.writeHead(200, {'Content-Type':'image/svg+xml'}).end(icon);
     }
-    const name = req.url.slice(1);
+    const name = request.pathname.slice(1);
     if (!/^[\w.-]+\.(html|css|mjs)$/.test(name)) return res.writeHead(404).end();
-    const data = await readFile(new URL(name, source), 'utf8');
+    const fixture = ['youtube-frame.html', 'youtube-frame.css'].includes(name);
+    let data = await readFile(new URL(name, fixture ? new URL('./fixtures/', import.meta.url) : source), 'utf8');
+    if (name === 'youtube-frame.mjs') data = data.replace("'https://www.youtube.com'", 'location.origin');
+    if (name === 'youtube-player.mjs') data = data.replace(
+      'frame.src = playerUrl(item.playlistId, runtime.id, location.origin);',
+      "frame.src = '/youtube-frame.html?src=' + encodeURIComponent(playerUrl(item.playlistId, runtime.id, location.origin));");
+
     const types = {html:'text/html; charset=utf-8', css:'text/css', mjs:'text/javascript'};
-    res.writeHead(200, {'Content-Type':types[name.split('.').at(-1)], 'Content-Security-Policy':"script-src 'self' 'unsafe-inline'; object-src 'none'; img-src 'self'"});
-    res.end(name.endsWith('.html') ? data.replace('<head>', '<head><script src="/bridge.js"></script>') : data);
+    const csp = "script-src 'self' 'unsafe-inline'; object-src 'none'; img-src 'self'; frame-src 'self'";
+    res.writeHead(200, {'Content-Type':types[name.split('.').at(-1)],
+      'Content-Security-Policy': csp});
+    res.end(name === 'dashboard.html' ? data.replace('<head>', '<head><script src="/bridge.js"></script>') : data);
   } catch { res.writeHead(404).end(); }
 });
 const profile = await mkdtemp(join(tmpdir(), 'dashboard-chrome-'));
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 try {
-  const child = spawn(process.env.CHROME_BIN || 'google-chrome', ['--headless', '--disable-gpu', '--disable-background-networking', '--no-first-run', `--user-data-dir=${profile}`, '--dump-dom', '--virtual-time-budget=7000', `http://127.0.0.1:${server.address().port}/`]);
-  let stdout = '', stderr = '';
-  child.stdout.on('data', data => stdout += data);
+  const child = spawn(process.env.CHROME_BIN || 'google-chrome', ['--headless', '--disable-gpu', '--disable-background-networking', '--enable-logging=stderr', '--no-first-run', `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`], {stdio:['ignore', 'ignore', 'pipe']});
+  let stderr = '';
   child.stderr.on('data', data => stderr += data);
-  const timer = setTimeout(() => child.kill('SIGKILL'), 25000);
+  child.on('error', result.reject);
+  child.on('close', code => result.reject(new Error(`Chrome exited with code ${code}\n${stderr}`)));
+  const timer = setTimeout(() => result.reject(new Error('Chrome did not report a smoke-test result')), 25000);
   try {
-    const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
-    assert.equal(code, 0, stderr);
-    assert.match(stdout.match(/<output id="result">[^<]*<\/output>/)?.[0] ?? stdout, /^<output id="result">PASS<\/output>$/);
+    const outcome = await result.promise;
+    const diagnostics = stderr.split('\n').filter(line => line.includes('CONSOLE') && !line.includes('favicon.ico')).slice(-20).join('\n');
+    assert.equal(outcome, 'PASS', `${outcome}\n${diagnostics}`);
     assert.ok(manifest.permissions?.includes('favicon'), 'Manifest must allow the Chrome favicon fallback');
-    console.log('PASS: Chrome verified board and folders, service indicators, vertical text fitting, favicons and JSON import/export (test APIs).');
-  } finally { clearTimeout(timer); }
+    console.log('PASS: Chrome verified board and folders, service indicators, vertical text fitting, favicons, currency rates, YouTube widget and JSON import/export (test APIs).');
+  } finally {
+    clearTimeout(timer);
+    child.kill();
+  }
 } finally { server.close(); }

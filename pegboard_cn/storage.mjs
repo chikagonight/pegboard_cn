@@ -2,7 +2,10 @@ import { clockId, side } from './layout.mjs';
 import { folderPrefix } from './folders.mjs';
 import { shortcutPrefix } from './shortcuts.mjs';
 
-const isStoredWidget = key => key.startsWith(shortcutPrefix) || key.startsWith(folderPrefix);
+import { ratesPrefix } from './rates.mjs';
+import { playerPrefix } from './youtube.mjs';
+
+const isStoredWidget = key => [shortcutPrefix, folderPrefix, ratesPrefix, playerPrefix].some(prefix => key.startsWith(prefix));
 const oldSide = 6;
 
 function readWidget(id, record = {}) {
@@ -28,6 +31,12 @@ export function dashboardStore(storage) {
     },
     async addFolder(folder, position) {
       await storage.local.set({[folderPrefix + crypto.randomUUID()]: { ...folder, position, grid: side }});
+    },
+    async addRates(rates, placement) {
+      await storage.local.set({[ratesPrefix + crypto.randomUUID()]: { ...rates, ...placement, grid: side }});
+    },
+    async addPlayer(player, placement) {
+      await storage.local.set({[playerPrefix + crypto.randomUUID()]: { ...player, ...placement, grid: side }});
     },
     async saveLayout(widgets) {
       await storage.local.set(Object.fromEntries(widgets.map(({ id, ...record }) => [id, { ...record, grid: side }])));

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Рабочий стол",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Панель новой вкладки Chrome с часами и ярлыками, положение и размер которых можно менять.",
-  "permissions": ["storage", "favicon"],
+  "permissions": ["storage", "favicon", "declarativeNetRequestWithHostAccess"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "icons": {
     "16": "icons/icon-16.png",

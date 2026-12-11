@@ -8,6 +8,12 @@ import { bindReleaseUpdates } from './release-updates.mjs';
 import { bindShortcutAvailability } from './shortcut-availability.mjs';
 import { shortcutPrefix } from './shortcuts.mjs';
 
+import { isRates, ratesTitle } from './rates.mjs';
+import { bindRatesCards } from './rates-card.mjs';
+
+import { isPlayer, playerTitle, playlistUrl } from './youtube.mjs';
+import { bindYouTubePlayer } from './youtube-player.mjs';
+
 const $ = id => document.getElementById(id);
 const timeFormat = new Intl.DateTimeFormat('ru-RU', {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
 const timeFormat12 = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit', hourCycle:'h12'});
@@ -35,6 +41,8 @@ const widgetEditing = bindWidgetEditing(store, refreshBoard);
 bindConfigurationActions(store, refreshBoard);
 bindReleaseUpdates($('check-update'), $('update-status'), $('update-link'));
 const availability = bindShortcutAvailability($('enable-availability'), $('availability-message'), chrome.permissions);
+const rates = bindRatesCards(chrome.permissions);
+const youtubePlayer = bindYouTubePlayer(chrome, item => widgetEditing.openWidget(item));
 let revision = 0;
 let layout;
 let savedClock;
@@ -151,7 +159,12 @@ function renderFolder() {
   renderClock();
 }
 
-const widgetName = item => item.id === clockId ? 'Часы и дата' : item.title;
+function widgetName(item) {
+  if (item.id === clockId) return 'Часы и дата';
+  if (isRates(item)) return ratesTitle;
+  if (isPlayer(item)) return playerTitle;
+  return item.title;
+}
 
 async function returnFolderWidget(id) {
   if (!id || !editingFolder || movingFolderWidget) return;
@@ -212,21 +225,33 @@ function folderButton(item, card = false) {
 
 function renderBoard({ cells, widgets, overflow }) {
   resetInteractions();
+  rates.reset();
   const active = document.activeElement;
   const focusedId = active?.closest('.widget')?.dataset.id;
   let nextFocus;
-  board.replaceChildren(...widgets.map(item => {
+  youtubePlayer.sync(widgets);
+  const mountedPlayers = new Map([...board.querySelectorAll('.player-widget')].map(widget => [widget.dataset.id, widget]));
+  const rendered = widgets.map(item => {
     const { position } = item;
-    const widget = document.createElement('div');
-    widget.className = 'widget';
+    const player = isPlayer(item);
+    const widget = mountedPlayers.get(item.id) ?? document.createElement('div');
+    widget.className = player ? 'widget player-widget' : 'widget';
     widget.dataset.id = item.id;
     widget.dataset.position = position;
     place(widget, item);
     const isClock = item.id === clockId;
     const content = isClock ? clockCard(item)
-      : isFolder(item) ? folderButton(item, true) : shortcutLink(item, true);
-    if (editing && !isClock) content.tabIndex = -1;
-    widget.append(content);
+      : isRates(item) ? rates.card(item)
+        : player ? youtubePlayer.card(item)
+          : isFolder(item) ? folderButton(item, true) : shortcutLink(item, true);
+    if (editing && !isClock && !player) {
+      if (isRates(item)) content.inert = true;
+      else content.tabIndex = -1;
+    }
+    for (const child of [...widget.children]) {
+      if (child !== content) child.remove();
+    }
+    if (content.parentNode !== widget) widget.append(content);
     if (editing) {
       const handle = document.createElement('button');
       handle.type = 'button';
@@ -248,24 +273,57 @@ function renderBoard({ cells, widgets, overflow }) {
       resize.title = 'Перетащите угол или используйте стрелки, чтобы изменить размер';
       resize.textContent = '↘';
       widget.append(resize);
-      if (item.id === focusedId) {
+      if (item.id === focusedId && (!player || !content.contains(active))) {
         nextFocus = active.classList.contains('resize-handle') ? resize
           : [...widget.querySelectorAll('[data-action]')].find(button => button.dataset.action === active.dataset.action) ?? handle;
       }
     } else if (item.id === focusedId && !isClock) {
-      nextFocus = content;
+      nextFocus = isRates(item) ? content.querySelector(active.matches('button') ? 'button' : 'dl')
+        : player ? (content.contains(active) ? active : content.querySelector('[data-player-settings]')) : content;
     }
     return widget;
-  }));
-  if (focusedId && !nextFocus) nextFocus = gear;
+  });
+  const retained = new Set(rendered);
+  for (const child of [...board.children]) {
+    if (!retained.has(child)) child.remove();
+  }
+  let reference = board.firstChild;
+  for (const widget of rendered) {
+    if (widget === reference) reference = reference.nextSibling;
+    else if (widget.parentNode === board && board.moveBefore) board.moveBefore(widget, reference);
+    else board.insertBefore(widget, reference);
+  }
+  if (focusedId && !nextFocus && !active.isConnected) nextFocus = gear;
   nextFocus?.focus({ preventScroll: true });
   renderClock();
   const hiddenWidgets = overflow.filter(item => item.id !== clockId);
   $('overflow-list').replaceChildren(...hiddenWidgets.map(item => {
     const li = document.createElement('li');
-    li.append(isFolder(item) ? folderButton(item) : shortcutLink(item));
+    if (isRates(item) || isPlayer(item)) {
+      li.className = 'card-overflow';
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const controls = $('widget-actions-template').content.cloneNode(true);
+      for (const button of controls.querySelectorAll('button')) {
+        button.addEventListener('click', () => {
+          $('overflow-dialog').close();
+          if (button.dataset.action === 'delete') widgetEditing.confirmDelete(item, item.position);
+          else widgetEditing.openWidget(item);
+        });
+        actions.append(button);
+      }
+      if (isPlayer(item)) {
+        const link = document.createElement('a');
+        link.href = playlistUrl(item.playlistId);
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = playerTitle;
+        li.append(link, actions);
+      } else li.append(rates.card(item), actions);
+    } else li.append(isFolder(item) ? folderButton(item) : shortcutLink(item));
     return li;
   }));
+  rates.refresh();
   overflowButton.hidden = !hiddenWidgets.length;
   overflowButton.textContent = `Ещё ${hiddenWidgets.length}`;
   add.disabled = !cells.includes(null);
@@ -310,7 +368,7 @@ async function saveLayoutChange(plan) {
     const current = arrange(items);
     const changes = plan(current);
     if (!changes) {
-      $('status').textContent = 'Место занято или размер выходит за границы сетки.';
+      $('status').textContent = 'Место занято или размер недопустим.';
       return;
     }
     if (!changes.length) return;

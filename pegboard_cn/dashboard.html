@@ -69,6 +69,8 @@
         <option value="shortcut">Ярлык</option>
         <option value="clock" id="clock-option">Часы и дата</option>
         <option value="folder" id="folder-option">Папка</option>
+        <option value="rates" id="rates-option">Курсы валют</option>
+        <option value="player" id="player-option">Плеер YouTube</option>
         <option value="move" id="move-option" hidden disabled>Переместить с доски</option>
       </select></label>
       <fieldset id="shortcut-fields" aria-label="Параметры ярлыка">
@@ -81,6 +83,16 @@
       <fieldset id="folder-fields" aria-label="Параметры папки" hidden disabled>
         <label>Имя папки <input name="folderTitle" autocomplete="off" required maxlength="80"></label>
       </fieldset>
+      <fieldset id="rates-fields" hidden disabled>
+        <legend>Валютные пары</legend>
+        <div id="rate-pairs"></div>
+        <button id="add-rate-pair" type="button">Добавить пару</button>
+      </fieldset>
+      <fieldset id="player-fields" aria-label="Параметры плеера" hidden disabled>
+        <label>Ссылка на плейлист YouTube
+          <input name="playlist" autocomplete="off" type="url" required maxlength="2048" placeholder="https://www.youtube.com/playlist?list=…">
+        </label>
+      </fieldset>
       <fieldset id="move-fields" aria-label="Перенос с доски" hidden disabled>
         <label>Виджет на доске <select name="widget" required></select></label>
       </fieldset>
@@ -88,6 +100,36 @@
       <div class="actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="primary">Сохранить</button></div>
     </form>
   </dialog>
+  <template id="player-template">
+    <section class="card player-card" aria-label="Плеер YouTube">
+      <div class="player-progress">
+        <time data-elapsed>0:00</time>
+        <input data-seek type="range" min="0" max="0" step="1" value="0" aria-label="Позиция воспроизведения" disabled>
+        <time data-duration>0:00</time>
+      </div>
+      <div class="player-toolbar">
+        <button data-previous type="button" aria-label="Предыдущий трек" title="Предыдущий трек" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14m14-14L8 12l11 7z"/></svg>
+        </button>
+        <button data-play type="button" class="primary" aria-label="Подключить YouTube" title="Подключить YouTube">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path data-play-icon d="M8 5l12 7-12 7z"/></svg>
+        </button>
+        <button data-next type="button" aria-label="Следующий трек" title="Следующий трек" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5l11 7-11 7z"/></svg>
+        </button>
+        <input data-volume type="range" min="0" max="100" step="1" value="100" aria-label="Громкость" title="Громкость" disabled>
+        <button data-player-settings type="button" aria-label="Настройки плеера" title="Настройки плеера" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 3.1 1.5.9 3-.9 2 3.5-2.4 2.4v2l2.4 2.4-2 3.5-3-.9-1.5.9L14 22h-4l-.6-3.1-1.5-.9-3 .9-2-3.5L5.3 13v-2L2.9 8.6l2-3.5 3 .9 1.5-.9z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+      <p class="player-status" role="status"></p>
+      <div class="player-body">
+        <div class="player-video"></div>
+        <ol class="player-tracks" aria-label="Треки плейлиста"></ol>
+      </div>
+      <a class="player-link" target="_blank" rel="noopener noreferrer">Открыть на YouTube</a>
+    </section>
+  </template>
   <dialog id="overflow-dialog" aria-labelledby="overflow-heading">
     <h2 id="overflow-heading">Виджеты, не поместившиеся на сетке</h2>
     <ul id="overflow-list"></ul>

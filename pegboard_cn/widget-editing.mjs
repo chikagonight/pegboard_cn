@@ -1,6 +1,10 @@
 import { arrange, clockId, findFreePosition } from './layout.mjs';
 import { createShortcut } from './shortcuts.mjs';
-import { createFolder, isFolder, partitionWidgets, planFolderMove } from './folders.mjs';
+import { canPlaceInFolder, createFolder, isFolder, partitionWidgets, planFolderMove } from './folders.mjs';
+
+import { createRates, cryptoCodes, defaultPairs, fiatCodes, isRates, maxPairs, ratesMinimum, ratesTitle } from './rates.mjs';
+
+import { isPlayer, parsePlaylist, playerDefaultHeight, playerDefaultWidth, playerMinimum, playerTitle, playlistUrl } from './youtube.mjs';
 
 const $ = id => document.getElementById(id);
 
@@ -40,21 +44,78 @@ function bindDialog(id, save, refresh, fallback) {
   };
 }
 
+function bindRatePairs() {
+  const list = $('rate-pairs');
+  const addPair = $('add-rate-pair');
+  const currencySelect = (label, selected) => {
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', label);
+    for (const [name, codes] of [['Валюты', fiatCodes], ['Криптовалюты', cryptoCodes]]) {
+      const group = document.createElement('optgroup');
+      group.label = name;
+      for (const code of codes) group.append(new Option(code, code));
+      select.append(group);
+    }
+    select.value = selected;
+    return select;
+  };
+  function updateButtons() {
+    addPair.disabled = list.children.length >= maxPairs;
+    list.querySelectorAll('button').forEach(button => { button.disabled = list.children.length <= 1; });
+  }
+  function append(pair) {
+    const [base, quote] = pair.split('/');
+    const row = document.createElement('div');
+    row.className = 'rate-pair';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Убрать пару');
+    remove.addEventListener('click', () => {
+      const adjacent = row.nextElementSibling ?? row.previousElementSibling;
+      row.remove();
+      updateButtons();
+      adjacent?.querySelector('select').focus();
+    });
+    row.append(currencySelect('Базовая валюта', base), currencySelect('Валюта котировки', quote), remove);
+    list.append(row);
+    updateButtons();
+    return row.firstElementChild;
+  }
+  const pairs = () => [...list.children].map(row => [...row.querySelectorAll('select')].map(select => select.value).join('/'));
+  addPair.addEventListener('click', () => {
+    const existing = new Set(pairs());
+    const quote = [...fiatCodes, ...cryptoCodes].find(code => code !== 'USD' && !existing.has(`USD/${code}`));
+    append(`USD/${quote}`).focus();
+  });
+  return { pairs, fill(values) {
+    list.replaceChildren();
+    for (const pair of values) append(pair);
+  } };
+}
+
 export function bindWidgetEditing(store, refresh) {
   const widgetTypeLabel = $('widget-type-label');
   const shortcutFields = $('shortcut-fields');
   const clockFields = $('clock-fields');
   const folderFields = $('folder-fields');
+  const playerFields = $('player-fields');
+  const rateFields = $('rates-fields');
+  const ratePairs = bindRatePairs();
   const moveFields = $('move-fields');
   const widgetType = $('shortcut-form').elements.widgetType;
   const showFields = () => {
     const showClock = widgetType.value === 'clock';
     const showFolder = widgetType.value === 'folder';
+    const showPlayer = widgetType.value === 'player';
+    playerFields.disabled = playerFields.hidden = !showPlayer;
+    const showRates = widgetType.value === 'rates';
+    rateFields.disabled = rateFields.hidden = !showRates;
     const showMove = widgetType.value === 'move';
     clockFields.disabled = clockFields.hidden = !showClock;
     folderFields.disabled = folderFields.hidden = !showFolder;
     moveFields.disabled = moveFields.hidden = !showMove;
-    shortcutFields.disabled = shortcutFields.hidden = showClock || showFolder || showMove;
+    shortcutFields.disabled = shortcutFields.hidden = showClock || showFolder || showMove || showRates || showPlayer;
   };
   widgetType.addEventListener('change', showFields);
   let editedId;
@@ -76,6 +137,26 @@ export function bindWidgetEditing(store, refresh) {
         : { folderId: null, position: clockSlot(arrange(boardItems), clock) };
       if (placement.position === -1) throw new RangeError('На сетке нет свободного места для часов.');
       return store.update(clockId, { ...placement, hidden: false, format: fields.clockFormat.value });
+    }
+    const type = fields.widgetType.value;
+    if (type === 'rates' || type === 'player') {
+      const player = type === 'player';
+      const widget = player ? parsePlaylist(fields.playlist.value) : createRates(ratePairs.pairs());
+      if (editedId) return store.update(editedId, widget);
+      if (destinationFolder) throw new RangeError('Этот виджет можно добавить только на доску.');
+      const minimum = player ? playerMinimum : ratesMinimum;
+      const { boardItems } = partitionWidgets(await store.list());
+      const { cells } = arrange(boardItems);
+      let width = player ? playerDefaultWidth : minimum;
+      let height = player ? playerDefaultHeight : minimum;
+      let position = findFreePosition(cells, width, height);
+      if (position === -1 && player) {
+        width = height = minimum;
+        position = findFreePosition(cells, width, height);
+      }
+      if (position === -1) throw new RangeError(`На сетке нет свободного места размером ${minimum} × ${minimum} клетки.`);
+      const placement = { position, width, height };
+      return player ? store.addPlayer(widget, placement) : store.addRates(widget, placement);
     }
     const folderType = fields.widgetType.value === 'folder';
     const widget = folderType ? createFolder(fields.folderTitle.value) : createShortcut(fields.title.value, fields.url.value);
@@ -110,10 +191,17 @@ export function bindWidgetEditing(store, refresh) {
         $('dialog-heading').textContent = folderId ? 'Добавить виджет в папку' : 'Добавить виджет';
         widgetTypeLabel.hidden = widgetType.disabled = false;
         $('folder-option').disabled = Boolean(folderId);
+        for (const [type, name, minimum] of [['rates', ratesTitle, ratesMinimum], ['player', playerTitle, playerMinimum]]) {
+          const option = $(`${type}-option`);
+          option.hidden = Boolean(folderId);
+          option.disabled = Boolean(folderId) || findFreePosition(layout.cells, minimum, minimum) === -1;
+          option.textContent = option.disabled ? `${name} (нет места ${minimum} × ${minimum})` : name;
+        }
+        ratePairs.fill(defaultPairs);
         const moveOption = $('move-option');
         moveOption.disabled = moveOption.hidden = !folderId;
         if (folderId) {
-          const candidates = [...layout.widgets, ...layout.overflow].filter(item => !isFolder(item));
+          const candidates = [...layout.widgets, ...layout.overflow].filter(canPlaceInFolder);
           const placeholder = new Option('Выберите виджет', '', true, true);
           placeholder.disabled = true;
           fields.widget.replaceChildren(placeholder, ...candidates.map(item =>
@@ -132,12 +220,21 @@ export function bindWidgetEditing(store, refresh) {
       editedId = item.id;
       destinationFolder = null;
       const folder = isFolder(item);
+      const rates = isRates(item);
+      const player = isPlayer(item);
+      const type = folder ? 'folder' : rates ? 'rates' : player ? 'player' : 'shortcut';
       openShortcut(fields => {
-        $('dialog-heading').textContent = folder ? 'Переименовать папку' : 'Изменить ярлык';
+        $('dialog-heading').textContent = folder ? 'Переименовать папку' : rates ? 'Настроить курсы валют' : player ? 'Настроить плеер YouTube' : 'Изменить ярлык';
         widgetTypeLabel.hidden = widgetType.disabled = true;
-        fields.widgetType.value = folder ? 'folder' : 'shortcut';
+        if (rates || player) {
+          const option = $(`${type}-option`);
+          option.hidden = option.disabled = false;
+        }
+        fields.widgetType.value = type;
         showFields();
-        if (folder) fields.folderTitle.value = item.title;
+        if (rates) ratePairs.fill(item.pairs);
+        else if (player) fields.playlist.value = playlistUrl(item.playlistId);
+        else if (folder) fields.folderTitle.value = item.title;
         else {
           fields.title.value = item.title;
           fields.url.value = item.url;
@@ -153,7 +250,9 @@ export function bindWidgetEditing(store, refresh) {
         $('delete-description').textContent = item.id === clockId
           ? 'Часы исчезнут с панели. Их можно вернуть через «Добавить виджет».'
           : isFolder(item) ? `Папка «${item.title}» будет удалена, если она пустая.`
-            : `Ярлык «${item.title}» будет удалён с панели.`;
+            : isRates(item) ? 'Виджет курсов валют будет удалён с доски.'
+              : isPlayer(item) ? 'Плеер YouTube будет удалён с доски.'
+              : `Ярлык «${item.title}» будет удалён с панели.`;
       });
     },
   };

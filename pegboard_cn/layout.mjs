@@ -1,3 +1,6 @@
+import { isRates, ratesMinimum } from './rates.mjs';
+import { isPlayer, playerMinimum } from './youtube.mjs';
+
 export const side = 12;
 export const capacity = side ** 2;
 export const clockId = 'widget:clock';
@@ -21,6 +24,12 @@ export function findFreePosition(cells, width = 1, height = 1, preferred) {
   return cells.findIndex((item, position) => item === null && fits(position));
 }
 
+export function minimumSpan(item) {
+  if (isRates(item)) return ratesMinimum;
+  if (isPlayer(item)) return playerMinimum;
+  return 1;
+}
+
 export function arrange(items) {
   const cells = Array(capacity).fill(null);
   const widgets = [];
@@ -31,7 +40,8 @@ export function arrange(items) {
   };
   for (const item of items) {
     if (item.hidden) continue;
-    const widget = { ...item, width: span(item.width), height: span(item.height) };
+    const minimum = minimumSpan(item);
+    const widget = { ...item, width: Math.max(minimum, span(item.width)), height: Math.max(minimum, span(item.height)) };
     const area = footprint(widget.position, widget.width, widget.height);
     if (area?.every(index => cells[index] === null)) occupy(widget, area);
     else unplaced.push(widget);
@@ -65,7 +75,7 @@ export function moveWidgets({ cells, widgets }, id, target) {
 
 export function planResize({ cells, widgets }, id, width, height) {
   const widget = widgets.find(item => item.id === id);
-  if (!widget) return null;
+  if (!widget || width < minimumSpan(widget) || height < minimumSpan(widget)) return null;
   const area = footprint(widget.position, width, height);
   if (!area?.every(index => !cells[index] || cells[index] === widget)) return null;
   if (widget.width === width && widget.height === height) return [];

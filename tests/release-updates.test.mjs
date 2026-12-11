@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkForUpdate } from '../extension2/release-updates.mjs';
+import { checkForUpdate } from '../pegboard_cn/release-updates.mjs';
 
 const releaseResponse = (tag_name, assets = []) => async () => Response.json({ tag_name, assets });
 const releasePage = 'https://github.com/chikagonight/pegboard_cn/releases';

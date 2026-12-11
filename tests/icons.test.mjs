@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const extension = new URL('../extension2/', import.meta.url);
+const extension = new URL('../pegboard_cn/', import.meta.url);
 const manifest = JSON.parse(await readFile(new URL('manifest.json', extension), 'utf8'));
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 

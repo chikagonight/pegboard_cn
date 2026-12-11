@@ -1,7 +1,11 @@
 import { arrange, findFreePosition } from './layout.mjs';
 
+import { isRates } from './rates.mjs';
+import { isPlayer } from './youtube.mjs';
+
 export const folderPrefix = 'folder:';
 export const isFolder = item => item.id.startsWith(folderPrefix);
+export const canPlaceInFolder = item => !isFolder(item) && !isRates(item) && !isPlayer(item);
 
 export function createFolder(rawTitle) {
   const title = rawTitle.trim();
@@ -14,7 +18,7 @@ export function partitionWidgets(items) {
   const boardItems = items.filter(item => {
     const children = contents.get(item.folderId);
     // Missing folders must not make their former contents inaccessible.
-    if (!children || isFolder(item)) return true;
+    if (!children || !canPlaceInFolder(item)) return true;
     if (!item.hidden) children.push(item);
     return false;
   });
@@ -25,7 +29,7 @@ export function planFolderMove(items, id, folderId, intoFolder) {
   const { boardItems, contents } = partitionWidgets(items);
   const children = contents.get(folderId);
   if (!children) throw new RangeError('Эта папка больше не существует.');
-  const item = (intoFolder ? boardItems : children).find(widget => widget.id === id && !widget.hidden && !isFolder(widget));
+  const item = (intoFolder ? boardItems : children).find(widget => widget.id === id && !widget.hidden && canPlaceInFolder(widget));
   if (!item) throw new RangeError('Этот виджет больше нельзя переместить.');
   if (intoFolder) return { folderId };
   const position = findFreePosition(arrange(boardItems).cells, item.width, item.height, item.position);

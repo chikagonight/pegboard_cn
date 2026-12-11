@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exportConfiguration, importConfiguration } from '../extension2/configuration.mjs';
-import { arrange, capacity, clockId, side } from '../extension2/layout.mjs';
-import { dashboardStore } from '../extension2/storage.mjs';
+import { exportConfiguration, importConfiguration } from '../pegboard_cn/configuration.mjs';
+import { arrange, capacity, clockId, side } from '../pegboard_cn/layout.mjs';
+import { dashboardStore } from '../pegboard_cn/storage.mjs';
 
 const folder = { id: 'folder:work', title: 'Работа', position: 3 };
 const shortcut = (id, fields = {}) => ({ id: `shortcut:${id}`, title: id, url: 'https://example.org/', ...fields });

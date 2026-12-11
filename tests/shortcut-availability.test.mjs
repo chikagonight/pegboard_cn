@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkShortcutAvailability } from '../extension2/shortcut-availability.mjs';
+import { checkShortcutAvailability } from '../pegboard_cn/shortcut-availability.mjs';
 
 test('probes the service path with a HEAD request and a timeout', async () => {
   const result = await checkShortcutAvailability('https://example.test:8443/app?view=full#details', async (url, options) => {

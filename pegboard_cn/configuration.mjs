@@ -2,6 +2,9 @@ import { arrange, capacity, clockId, side } from './layout.mjs';
 import { createFolder, folderPrefix, partitionWidgets } from './folders.mjs';
 import { createShortcut, shortcutPrefix } from './shortcuts.mjs';
 
+import { createRates, ratesMinimum, ratesPrefix } from './rates.mjs';
+import { createPlayer, playerMinimum, playerPrefix } from './youtube.mjs';
+
 const version = 1;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validPosition = value => Number.isInteger(value) && value >= 0 && value < capacity;
@@ -9,6 +12,8 @@ const validSpan = value => Number.isInteger(value) && value >= 1 && value <= sid
 const invalid = message => new RangeError(message);
 
 function widgetType(id) {
+  if (id.startsWith(ratesPrefix) && id.length > ratesPrefix.length) return 'rates';
+  if (id.startsWith(playerPrefix) && id.length > playerPrefix.length) return 'player';
   if (id === clockId) return 'clock';
   if (id.startsWith(folderPrefix) && id.length > folderPrefix.length) return 'folder';
   if (id.startsWith(shortcutPrefix) && id.length > shortcutPrefix.length) return 'shortcut';
@@ -16,6 +21,8 @@ function widgetType(id) {
 
 function details(type, item) {
   if (type === 'clock') return { format: item.format === '12' ? '12' : '24' };
+  if (type === 'rates') return { pairs: item.pairs };
+  if (type === 'player') return { playlistId: item.playlistId };
   if (type === 'folder') return { title: item.title };
   return { title: item.title, url: item.url };
 }
@@ -49,13 +56,19 @@ export function importConfiguration(text) {
     }
     const { id, folderId, position, width, height } = item;
     const type = widgetType(id);
-    if (!type || !(folderId === null || (type !== 'folder' && typeof folderId === 'string'))
+    if (!type || !(folderId === null || (['clock', 'shortcut'].includes(type) && typeof folderId === 'string'))
       || !(position === null || validPosition(position)) || !validSpan(width) || !validSpan(height)) {
       throw invalid('Конфигурация содержит неизвестный виджет или неверное расположение.');
     }
     let data;
     if (type === 'clock' && ['12', '24'].includes(item.format)) data = { format: item.format };
-    else if (type === 'folder' && typeof item.title === 'string') data = createFolder(item.title);
+    else if (type === 'rates') {
+      if (width < ratesMinimum || height < ratesMinimum) throw invalid('Виджет курсов должен занимать минимум 2 × 2 клетки.');
+      data = createRates(item.pairs);
+    } else if (type === 'player') {
+      if (width < playerMinimum || height < playerMinimum) throw invalid('Плеер должен занимать минимум 2 × 2 клетки.');
+      data = createPlayer(item.playlistId);
+    } else if (type === 'folder' && typeof item.title === 'string') data = createFolder(item.title);
     else if (type === 'shortcut' && typeof item.title === 'string' && typeof item.url === 'string') {
       data = createShortcut(item.title, item.url);
     } else throw invalid('Не указаны обязательные настройки виджета.');

@@ -57,7 +57,7 @@ export function bindReleaseUpdates(button, status, link) {
         link.textContent = release.downloadUrl ? 'Обновить — скачать ZIP' : 'Открыть релиз на GitHub';
         link.hidden = false;
         status.textContent = release.downloadUrl
-          ? `Доступна версия ${release.version}. Из ZIP скопируйте содержимое extension2 в текущую папку расширения и нажмите «Обновить» на chrome://extensions.`
+          ? `Доступна версия ${release.version}. Из ZIP скопируйте содержимое pegboard_cn в текущую папку расширения и нажмите «Обновить» на chrome://extensions.`
           : `Доступна версия ${release.version}. Архив обновления к релизу не приложен.`;
       } else {
         status.textContent = `Обновлений нет. Установлена версия ${installedVersion}.`;

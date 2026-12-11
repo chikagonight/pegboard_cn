@@ -1,4 +1,4 @@
-import { moveWidgets, planResize, side } from './layout.mjs';
+import { minimumSpan, moveWidgets, planResize, side } from './layout.mjs';
 
 export function place(element, { position, width, height }) {
   element.style.gridArea = `${Math.floor(position / side) + 1} / ${position % side + 1} / span ${height} / span ${width}`;
@@ -53,8 +53,8 @@ export function bindBoardInteraction(board, { getLayout, commit }) {
     const cell = cellAt(board, event, true);
     if (!cell) return null;
     const { widget } = resize;
-    return { ...widget, width: Math.max(1, cell.x - widget.position % side + 1),
-      height: Math.max(1, cell.y - Math.floor(widget.position / side) + 1) };
+    return { ...widget, width: Math.max(minimumSpan(widget), cell.x - widget.position % side + 1),
+      height: Math.max(minimumSpan(widget), cell.y - Math.floor(widget.position / side) + 1) };
   };
 
   board.addEventListener('dragstart', event => {

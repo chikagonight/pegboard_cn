@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 
-const path = new URL('../extension2/shortcuts.mjs', import.meta.url);
+const path = new URL('../pegboard_cn/shortcuts.mjs', import.meta.url);
 const api = existsSync(path) ? await import(path) : {};
 
 test('adds a shortcut with a trimmed title and HTTPS by default', () => {
