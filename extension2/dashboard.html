@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Рабочий стол</title>
+  <link rel="stylesheet" href="dashboard.css">
+  <script type="module" src="dashboard.mjs"></script>
+</head>
+<body>
+  <button id="board-settings" class="icon-button" type="button" aria-label="Настройки доски" aria-haspopup="dialog" aria-controls="settings-dialog" title="Настройки доски" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 3.1 1.5.9 3-.9 2 3.5-2.4 2.4v2l2.4 2.4-2 3.5-3-.9-1.5.9L14 22h-4l-.6-3.1-1.5-.9-3 .9-2-3.5L5.3 13v-2L2.9 8.6l2-3.5 3 .9 1.5-.9z"/><circle cx="12" cy="12" r="3"/></svg>
+  </button>
+  <main id="board" aria-label="Рабочий стол"></main>
+  <p id="status" role="status">Загрузка виджетов…</p>
+  <template id="clock-template">
+    <section class="moment card" aria-label="Местное время">
+      <time id="clock"></time><p id="date"></p>
+    </section>
+  </template>
+  <template id="folder-template">
+    <button class="folder-card card" type="button" aria-haspopup="dialog" aria-controls="folder-dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h6l3 3h9v11z"/></svg>
+      <span class="title"></span>
+    </button>
+  </template>
+  <template id="widget-actions-template">
+    <div class="widget-actions">
+      <button type="button" data-action="edit" aria-label="Изменить" title="Изменить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11z"/></svg></button>
+      <button type="button" data-action="delete" aria-label="Удалить" title="Удалить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3m4 0-1 14H6L5 6m5 4v6m4-6v6"/></svg></button>
+    </div>
+  </template>
+  <dialog id="settings-dialog" aria-labelledby="settings-heading">
+    <div class="settings-header">
+      <h2 id="settings-heading">Изменить доску</h2>
+      <form method="dialog">
+        <button id="close-settings" class="icon-button" type="submit" aria-label="Закрыть настройки" title="Закрыть настройки">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+    </div>
+    <div class="settings-actions">
+      <button id="add-widget" type="button" autofocus>Добавить виджет</button>
+      <button id="edit-layout" type="button">Изменить раскладку</button>
+      <button id="import-config" type="button">Импорт конфигурации</button>
+      <button id="export-config" type="button">Экспорт конфигурации</button>
+      <button id="show-overflow" type="button" hidden></button>
+    </div>
+    <input id="config-file" type="file" accept=".json,application/json" hidden>
+    <p id="config-error" class="dialog-error" role="alert"></p>
+  </dialog>
+  <dialog id="import-dialog" aria-labelledby="import-heading" aria-describedby="import-description">
+    <form id="import-form">
+      <h2 id="import-heading">Заменить конфигурацию доски?</h2>
+      <p id="import-description">Виджеты, папки и их расположение будут заменены данными из файла. Чтобы сохранить текущую доску, сначала экспортируйте её конфигурацию.</p>
+      <p class="dialog-error" role="alert"></p>
+      <div class="actions"><button type="button" data-cancel autofocus>Отмена</button><button type="submit" class="primary">Импортировать</button></div>
+    </form>
+  </dialog>
+  <dialog id="shortcut-dialog" aria-labelledby="dialog-heading">
+    <form id="shortcut-form">
+      <h2 id="dialog-heading">Новый ярлык</h2>
+      <label id="widget-type-label">Тип виджета <select name="widgetType" autofocus>
+        <option value="shortcut">Ярлык</option>
+        <option value="clock" id="clock-option">Часы и дата</option>
+        <option value="folder" id="folder-option">Папка</option>
+        <option value="move" id="move-option" hidden disabled>Переместить с доски</option>
+      </select></label>
+      <fieldset id="shortcut-fields" aria-label="Параметры ярлыка">
+        <label>Название <input name="title" autocomplete="off" required maxlength="80"></label>
+        <label>Адрес сайта <input name="url" type="text" inputmode="url" autocomplete="off" required maxlength="2048" placeholder="example.org"></label>
+      </fieldset>
+      <fieldset id="clock-fields" aria-label="Параметры часов" hidden disabled>
+        <label>Формат времени <select name="clockFormat"><option value="24">24 часа</option><option value="12">12 часов (AM/PM)</option></select></label>
+      </fieldset>
+      <fieldset id="folder-fields" aria-label="Параметры папки" hidden disabled>
+        <label>Имя папки <input name="folderTitle" autocomplete="off" required maxlength="80"></label>
+      </fieldset>
+      <fieldset id="move-fields" aria-label="Перенос с доски" hidden disabled>
+        <label>Виджет на доске <select name="widget" required></select></label>
+      </fieldset>
+      <p id="form-error" role="alert"></p>
+      <div class="actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="primary">Сохранить</button></div>
+    </form>
+  </dialog>
+  <dialog id="overflow-dialog" aria-labelledby="overflow-heading">
+    <h2 id="overflow-heading">Виджеты, не поместившиеся на сетке</h2>
+    <ul id="overflow-list"></ul>
+    <form method="dialog" class="actions"><button>Закрыть</button></form>
+  </dialog>
+  <dialog id="folder-dialog" aria-labelledby="folder-heading" closedby="any">
+    <div class="folder-header">
+      <h2 id="folder-heading"></h2>
+      <button id="folder-edit" class="icon-button" type="button" aria-label="Режим переноса на доску" title="Режим переноса на доску" aria-pressed="false" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11z"/></svg>
+      </button>
+      <form method="dialog">
+        <button id="folder-close" class="icon-button" type="submit" aria-label="Закрыть папку" title="Закрыть папку">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </form>
+    </div>
+    <ul id="folder-list" aria-label="Виджеты папки"></ul>
+    <p id="folder-error" class="dialog-error" role="alert"></p>
+  </dialog>
+  <template id="folder-return-template">
+    <button class="folder-return icon-button" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+  </template>
+  <dialog id="clock-dialog" aria-labelledby="clock-heading">
+    <form id="clock-form">
+      <h2 id="clock-heading">Часы и дата</h2>
+      <label>Формат времени <select name="format"><option value="24">24 часа</option><option value="12">12 часов (AM/PM)</option></select></label>
+      <p class="dialog-error" role="alert"></p>
+      <div class="actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="primary">Сохранить</button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-description">
+    <form id="delete-form">
+      <h2 id="delete-heading">Удалить виджет?</h2>
+      <p id="delete-description"></p>
+      <p class="dialog-error" role="alert"></p>
+      <div class="actions"><button id="delete-cancel" type="button" data-cancel autofocus>Отмена</button><button id="delete-confirm" type="submit" class="danger">Удалить</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

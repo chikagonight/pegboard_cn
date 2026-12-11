@@ -1,0 +1,548 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+const source = new URL('../extension2/', import.meta.url);
+const manifest = JSON.parse(await readFile(new URL('manifest.json', source), 'utf8'));
+assert.equal(manifest.manifest_version, 3, 'Manifest V3 new-tab registration is missing');
+assert.equal(manifest.chrome_url_overrides?.newtab, 'dashboard.html');
+const harness = `<!doctype html><meta charset=utf-8><output id=result>WAITING</output><iframe id=app width=720 height=480></iframe>
+<script type=module>
+const frame = document.querySelector('#app');
+const loaded = () => new Promise(resolve => frame.addEventListener('load', resolve, {once:true}));
+const until = async (check) => {
+  for(let i=0;i<100;i++){if(check()) return; await new Promise(r=>setTimeout(r,25));}
+  throw Error('Timed out waiting for dashboard state');
+};
+try {
+  localStorage.dashboard = JSON.stringify({
+    'shortcut:legacy': {title:'Старый ярлык', url:'https://example.net/'},
+    'shortcut:migrated': {title:'Сохранённая позиция', url:'https://example.net/moved', position:7}
+  });
+  let ready = loaded(); frame.src='/dashboard.html'; await ready;
+  let doc = frame.contentDocument;
+  const gear = () => doc.querySelector('#board-settings');
+  if (!gear()?.querySelector('svg') || gear().textContent.trim()) throw Error('Missing icon-only settings button');
+  await until(() => !gear().disabled);
+  const settings = () => doc.querySelector('#settings-dialog');
+  const openSettings = () => {
+    gear().focus();
+    gear().click();
+    if (!settings().open) throw Error('Settings did not open');
+  };
+  const toggleLayout = () => {
+    openSettings();
+    doc.querySelector('#edit-layout').click();
+    if (settings().open) throw Error('Settings obscure the board after changing layout mode');
+  };
+  if (!/^\\d{2}:\\d{2}$/.test(doc.querySelector('#clock').textContent)) throw Error('Clock missing');
+  if (!doc.querySelector('#date').textContent) throw Error('Date missing');
+  const checkGrid = () => {
+    const board = doc.querySelector('#board');
+    if (!board?.contains(doc.querySelector('#clock'))) throw Error('Clock-and-date widget is not on the board');
+    const view = frame.contentWindow;
+    const { gridTemplateColumns, gridTemplateRows } = view.getComputedStyle(board);
+    const bounds = board.getBoundingClientRect();
+    for (const [tracks, extent] of [[gridTemplateColumns, view.innerWidth], [gridTemplateRows, view.innerHeight]]) {
+      const sizes = tracks.split(' ').map(parseFloat);
+      if (sizes.length !== 12 || sizes.some(size => Math.abs(size - extent / 12) > 0.1)) throw Error('Expected twelve equal viewport tracks per axis');
+    }
+    if (bounds.width !== view.innerWidth || bounds.height !== view.innerHeight || doc.documentElement.scrollHeight !== view.innerHeight || doc.documentElement.scrollWidth !== view.innerWidth) throw Error('Board does not fit the viewport');
+    const rowInset = widget => widget.getBoundingClientRect().top - bounds.top
+      - (Number(widget.style.gridRowStart) - 1) * bounds.height / 12;
+    const first = board.querySelector('.widget[data-position="1"]');
+    const lower = board.querySelector('.widget[data-position="26"]');
+    if (first && lower && Math.abs(rowInset(first) - rowInset(lower)) > 1) throw Error('The first row still reserves space for the settings button');
+    const button = gear().getBoundingClientRect();
+    if (!gear().contains(doc.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2))) throw Error('The floating settings button is covered');
+  };
+  checkGrid();
+  frame.width = 373; frame.height = 281;
+  checkGrid();
+  frame.width = 720; frame.height = 480;
+  const legacy = () => doc.querySelector('#board a[href="https://example.net/"]');
+  const added = () => doc.querySelector('#board a[href="https://example.org/docs"]');
+  if (!legacy()) throw Error('Legacy shortcut missing');
+  openSettings();
+  doc.querySelector('#close-settings').click();
+  if (settings().open || doc.activeElement !== gear()) throw Error('Closing settings did not return focus to the gear');
+  openSettings();
+  doc.querySelector('#add-widget').click();
+  const form=doc.querySelector('#shortcut-form');
+  if (settings().open || !form.closest('dialog').open || form.elements.widgetType.value !== 'shortcut' || !form.elements.widgetType.querySelector('[value="clock"]').disabled) throw Error('Add widget did not open with shortcut fields and prevent duplicate clocks');
+  form.elements.title.value='<b>Документы</b>'; form.elements.url.value='javascript:alert(1)'; form.requestSubmit();
+  await until(() => doc.querySelector('#form-error').textContent.length > 0);
+  form.elements.url.value='example.org/docs'; form.requestSubmit();
+  await until(added);
+  if(doc.querySelector('#board b')) throw Error('Shortcut title treated as HTML');
+  toggleLayout();
+  if (!doc.querySelector('#board.editing .move-handle')) throw Error('Settings did not enter layout mode');
+  const view = frame.contentWindow;
+  const tile = node => node.closest('.widget');
+  const clock = () => doc.querySelector('#clock');
+  const cell = node => tile(node).style.gridRowStart + ':' + tile(node).style.gridColumnStart;
+  const drag = (node, row, col) => {
+    const dataTransfer = new view.DataTransfer();
+    const board = doc.querySelector('#board');
+    const rect = board.getBoundingClientRect();
+    const handle = tile(node).querySelector('button');
+    const event = type => new view.DragEvent(type, {bubbles:true, cancelable:true, dataTransfer,
+      clientX:rect.left + (col - .5) * rect.width / 12, clientY:rect.top + (row - .5) * rect.height / 12});
+    handle.dispatchEvent(event('dragstart'));
+    board.dispatchEvent(event('dragover'));
+    board.dispatchEvent(event('drop'));
+    handle.dispatchEvent(event('dragend'));
+  };
+  const originalClock = cell(clock());
+  if (cell(doc.querySelector('#board a[href="https://example.net/moved"]')) !== '3:3') throw Error('6×6 position did not migrate');
+  drag(clock(), 12, 12);
+  await until(() => cell(clock()) === '12:12');
+  if (cell(legacy()) !== '1:2') throw Error('Moving the clock displaced a legacy shortcut');
+  drag(added(), 12, 12);
+  await until(() => cell(added()) === '12:12' && cell(clock()) === '1:3');
+  drag(added(), 13, 13);
+  if (cell(added()) !== '12:12' || originalClock !== '1:1') throw Error('Invalid drop or initial clock position');
+  const handle = tile(clock()).querySelector('button');
+  handle.dispatchEvent(new view.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
+  await until(() => cell(clock()) === '2:3');
+  toggleLayout();
+  if (doc.querySelector('#board.editing, .move-handle')) throw Error('Settings did not exit layout mode');
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(added);
+  const link=added();
+  if(link.querySelector('.title').textContent!=='<b>Документы</b>' || link.href!=='https://example.org/docs') throw Error('Shortcut not persisted');
+  if (cell(clock()) !== '2:3' || cell(link) !== '12:12' || cell(legacy()) !== '1:2') throw Error('Widget positions not persisted');
+  if (doc.querySelector('.widget-actions')) throw Error('Widget actions visible outside edit mode');
+  toggleLayout();
+  const action = (node, name) => tile(node).querySelector('button[aria-label="'+name+'"]');
+  for (const node of [clock(), added()]) {
+    const buttons = ['Изменить', 'Удалить'].map(name => action(node, name));
+    if (buttons.some(button => !button?.querySelector('svg') || button.textContent.trim())) throw Error('Missing icon-only widget actions');
+    const card = tile(node).getBoundingClientRect();
+    const [left, right] = buttons.map(button => button.getBoundingClientRect());
+    if (Math.abs((left.left+right.right)/2 - (card.left+card.right)/2) > 1 || Math.abs(card.bottom - right.bottom) > 3) throw Error('Widget actions are not centered at the bottom');
+    if (buttons.some((button,i) => {const r=[left,right][i];return !button.contains(doc.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})) throw Error('Move handle covers an action');
+  }
+  action(added(), 'Изменить').click();
+  const editForm = doc.querySelector('#shortcut-form');
+  if (editForm.elements.title.value !== '<b>Документы</b>' || editForm.elements.url.value !== 'https://example.org/docs') throw Error('Editor did not prefill the shortcut');
+  editForm.elements.title.value = 'Обновлённый ярлык'; editForm.elements.url.value = 'example.org/new'; editForm.requestSubmit();
+  await until(() => doc.querySelector('#board a[href="https://example.org/new"]'));
+  if (cell(doc.querySelector('#board a[href="https://example.org/new"]')) !== '12:12') throw Error('Editing moved the shortcut');
+  action(clock(), 'Изменить').click();
+  const clockForm = doc.querySelector('#clock-form');
+  clockForm.elements.format.value = '12'; clockForm.requestSubmit();
+  await until(() => /[AP]M/i.test(clock().textContent));
+  action(clock(), 'Удалить').click();
+  doc.querySelector('#delete-confirm').click();
+  await until(() => !clock());
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument;
+  await until(() => !gear().disabled);
+  if (clock()) throw Error('Deleted clock reappeared after reload');
+  openSettings();
+  doc.querySelector('#add-widget').click();
+  const addForm = doc.querySelector('#shortcut-form');
+  const selectType = type => {
+    addForm.elements.widgetType.value = type;
+    addForm.elements.widgetType.dispatchEvent(new view.Event('change', {bubbles:true}));
+  };
+  selectType('clock');
+  if (!addForm.elements.title.matches(':disabled') || addForm.elements.clockFormat.matches(':disabled') || addForm.elements.clockFormat.value !== '12') throw Error('Changing widget type did not show the saved clock settings');
+  selectType('shortcut');
+  if (addForm.elements.title.matches(':disabled') || !addForm.elements.clockFormat.matches(':disabled')) throw Error('Changing back did not restore shortcut fields');
+  selectType('clock');
+  addForm.requestSubmit();
+  await until(clock);
+  if (cell(clock()) !== '2:3' || !/[AP]M/i.test(clock().textContent)) throw Error('Clock restore lost saved position or format');
+  const state = JSON.parse(localStorage.dashboard);
+  for (let i=0; i<143; i++) state['shortcut:extra'+i] = {title:'Дополнительный '+i, url:'https://example.net/'+i};
+  localStorage.dashboard = JSON.stringify(state);
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument;
+  await until(() => doc.querySelectorAll('#board .widget').length === 144);
+  openSettings();
+  if (!doc.querySelector('#add-widget').disabled || cell(clock()) !== '2:3') throw Error('Full board did not preserve the clock or disable adding');
+  doc.querySelector('#show-overflow').click();
+  if (!doc.querySelector('#overflow-dialog').open || doc.querySelectorAll('#overflow-list a').length !== 3) throw Error('Overflow shortcuts are not available');
+  doc.querySelector('#overflow-dialog').close();
+  checkGrid();
+  toggleLayout();
+  const updated = () => doc.querySelector('#board a[href="https://example.org/new"]');
+  if (updated()?.querySelector('.title').textContent !== 'Обновлённый ярлык') throw Error('Edited shortcut did not persist');
+  action(updated(), 'Удалить').click();
+  doc.querySelector('#delete-cancel').click();
+  if (!updated()) throw Error('Cancel deleted a shortcut');
+  action(updated(), 'Удалить').click();
+  doc.querySelector('#delete-confirm').click();
+  await until(() => !updated());
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument;
+  await until(() => doc.querySelectorAll('#board .widget').length === 144);
+  if (updated() || doc.querySelector('#show-overflow').textContent !== 'Ещё 2') throw Error('Deletion did not persist or release a cell');
+
+  localStorage.dashboard = JSON.stringify({
+    'widget:clock': {position:14, grid:12},
+    'shortcut:resizable': {position:65, grid:12, title:'Размер ярлыка', url:'https://example.org/resizable'},
+    'shortcut:blocker': {position:17, grid:12, title:'Сосед', url:'https://example.org/blocker'}
+  });
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument;
+  await until(() => doc.querySelectorAll('#board .widget').length === 3);
+  if (doc.querySelector('.resize-handle')) throw Error('Resize handle visible outside edit mode');
+  toggleLayout();
+  const resizable = () => doc.querySelector('#board a[href="https://example.org/resizable"] .title');
+  const size = node => [tile(node).style.gridColumnEnd, tile(node).style.gridRowEnd].join('/');
+  const resizeKey = async (node, key, expected) => {
+    const handle = tile(node()).querySelector('.resize-handle');
+    if (!handle) throw Error('Resize handle missing');
+    handle.focus();
+    handle.dispatchEvent(new view.KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+    await until(() => size(node()) === expected);
+  };
+  const font = node => parseFloat(view.getComputedStyle(node).fontSize);
+  const clockBefore = font(clock());
+  const shortcutBefore = font(resizable());
+  await resizeKey(clock, 'ArrowRight', 'span 2/span 1');
+  await resizeKey(clock, 'ArrowRight', 'span 3/span 1');
+  await resizeKey(clock, 'ArrowDown', 'span 3/span 2');
+  await resizeKey(clock, 'ArrowRight', 'span 3/span 2');
+  await until(() => doc.querySelector('#status').textContent.includes('занят'));
+  await resizeKey(resizable, 'ArrowDown', 'span 1/span 2');
+  await resizeKey(resizable, 'ArrowRight', 'span 2/span 2');
+  if (font(clock()) <= clockBefore || font(resizable()) <= shortcutBefore) throw Error('Widget content did not grow with the card');
+  if (cell(clock()) !== '2:3' || cell(resizable()) !== '6:6') throw Error('Resize moved the top-left anchor');
+  checkGrid();
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument;
+  await until(() => doc.querySelectorAll('#board .widget').length === 3);
+  if (size(clock()) !== 'span 3/span 2' || size(resizable()) !== 'span 2/span 2') throw Error('Widget sizes did not persist');
+  toggleLayout();
+  await resizeKey(clock, 'ArrowLeft', 'span 2/span 2');
+  await resizeKey(clock, 'ArrowUp', 'span 2/span 1');
+  toggleLayout();
+  openSettings();
+  doc.querySelector('#add-widget').click();
+  const widgetForm = () => doc.querySelector('#shortcut-form');
+  const chooseType = type => {
+    widgetForm().elements.widgetType.value = type;
+    widgetForm().elements.widgetType.dispatchEvent(new view.Event('change', {bubbles:true}));
+  };
+  if (!widgetForm().elements.widgetType.querySelector('[value="folder"]')) throw Error('Folder widget type is missing');
+  chooseType('folder');
+  if (!widgetForm().elements.url.matches(':disabled') || widgetForm().elements.folderTitle.matches(':disabled')) throw Error('Folder must ask for a name, not a URL');
+  widgetForm().elements.folderTitle.value = '   '; widgetForm().requestSubmit();
+  await until(() => doc.querySelector('#form-error').textContent.length > 0);
+  widgetForm().elements.folderTitle.value = '  <b>Работа</b>  '; widgetForm().requestSubmit();
+  const folder = () => doc.querySelector('#board button[data-folder]');
+  await until(folder);
+  if (folder().querySelector('.title').textContent !== '<b>Работа</b>' || folder().querySelector('b')) throw Error('Folder name was not trimmed or rendered as text');
+  folder().focus(); folder().click();
+  const folderDialog = () => doc.querySelector('#folder-dialog');
+  const folderGrid = () => doc.querySelector('#folder-list');
+  if (!folderDialog()?.open || doc.querySelector('#folder-heading').textContent !== '<b>Работа</b>') throw Error('Folder did not open with its name');
+  const checkSlots = (count, canAdd = true) => {
+    const grid = folderGrid();
+    const cells = [...grid.children].map(node => node.getBoundingClientRect());
+    if (cells.length !== count || cells.some(cell => cell.width < 80 || Math.abs(cell.width - cell.height) > 1)) throw Error('Expected only '+count+' real square tiles, got '+cells.length);
+    if (Boolean(grid.querySelector('#folder-add')) !== canAdd || doc.querySelector('#folder-move')) throw Error('Add must be a tile in view mode only');
+  };
+  checkSlots(1);
+  if (folderDialog().getBoundingClientRect().width > 300) throw Error('An empty folder should open in a compact dialog');
+  frame.width = 373; frame.height = 281;
+  checkSlots(1);
+  frame.width = 720; frame.height = 480;
+  doc.querySelector('#folder-close').click();
+  if (folderDialog().open || doc.activeElement !== folder()) throw Error('Closing the folder did not return focus');
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(folder);
+  if (folder().querySelector('.title').textContent !== '<b>Работа</b>') throw Error('Folder did not persist');
+  folder().click();
+  const addInside = () => {
+    const button = doc.querySelector('#folder-add');
+    if (!button) throw Error('Folder has no Add widget action');
+    button.click();
+    if (!widgetForm().closest('dialog').open || !folderDialog().open) throw Error('Adding a widget did not keep the folder open');
+    if (!widgetForm().elements.widgetType.querySelector('[value="folder"]').disabled) throw Error('Nested folders are not supported');
+  };
+  const inside = () => doc.querySelector('#folder-list a[href="https://example.org/folder-only"]');
+  addInside();
+  widgetForm().elements.title.value = 'Внутри папки';
+  widgetForm().elements.url.value = 'example.org/folder-only';
+  widgetForm().requestSubmit();
+  await until(inside);
+  checkSlots(2);
+  if (doc.querySelector('#board a[href="https://example.org/folder-only"]')) throw Error('Folder contents leaked onto the board');
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(folder);
+  folder().click();
+  if (!inside()?.textContent.includes('Внутри папки')) throw Error('Folder contents did not persist');
+  addInside();
+  if (!widgetForm().elements.widgetType.querySelector('[value="clock"]').disabled) throw Error('Folder permits a duplicate clock');
+  widgetForm().querySelector('[data-cancel]').click();
+  const folderId = folder().dataset.folder;
+  addInside();
+  chooseType('move');
+  widgetForm().elements.widget.value = 'widget:clock';
+  widgetForm().requestSubmit();
+  await until(() => doc.querySelector('#folder-list #clock'));
+  if (doc.querySelector('#board #clock')) throw Error('Moving the clock left a duplicate on the board');
+  const editFolder = () => doc.querySelector('#folder-edit');
+  const returnButtons = () => [...folderGrid().querySelectorAll('[data-return]')];
+  if (editFolder()?.getAttribute('aria-pressed') !== 'false' || returnButtons().length) throw Error('Return crosses must not be shown in view mode');
+  editFolder().click();
+  if (editFolder().getAttribute('aria-pressed') !== 'true' || returnButtons().length !== 2 || returnButtons().some(button => !button.querySelector('svg'))) throw Error('Edit mode must reveal a cross on each widget');
+  checkSlots(2, false);
+  editFolder().click();
+  if (returnButtons().length) throw Error('Switching off edit mode did not hide the crosses');
+  editFolder().click();
+  doc.querySelector('#folder-list [data-return="widget:clock"]').click();
+  await until(() => doc.querySelector('#board #clock') && !doc.querySelector('#folder-list #clock'));
+  if (size(clock()) !== 'span 2/span 1') throw Error('Moving the clock lost its size');
+  const moveOut = () => inside()?.closest('li')?.querySelector('[data-return]');
+  if (!moveOut()) throw Error('Folder cannot return a shortcut to the board');
+  doc.querySelector('#folder-close').click();
+  toggleLayout();
+  action(folder(), 'Изменить').click();
+  if (widgetForm().elements.folderTitle.value !== '<b>Работа</b>') throw Error('Folder editor did not prefill the name');
+  widgetForm().elements.folderTitle.value = 'Проекты'; widgetForm().requestSubmit();
+  await until(() => folder().textContent.trim() === 'Проекты');
+  action(folder(), 'Удалить').click();
+  doc.querySelector('#delete-confirm').click();
+  await until(() => doc.querySelector('#delete-form [role=alert]').textContent.includes('Переместите'));
+  doc.querySelector('#delete-cancel').click();
+  toggleLayout();
+  folder().click();
+  if (editFolder().getAttribute('aria-pressed') !== 'false' || returnButtons().length) throw Error('Reopening the folder did not reset its mode');
+  editFolder().click();
+  moveOut().click();
+  const boardShortcut = () => doc.querySelector('#board a[href="https://example.org/folder-only"]');
+  await until(() => boardShortcut() && !inside());
+  checkSlots(0, false);
+  doc.querySelector('#folder-close').click();
+  toggleLayout();
+  action(folder(), 'Удалить').click(); doc.querySelector('#delete-confirm').click();
+  await until(() => !folder());
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(boardShortcut);
+  if (folder() || JSON.parse(localStorage.dashboard)[folderId]) throw Error('Empty folder deletion did not persist');
+  const fullBoard = {
+    'widget:clock': {hidden:true, format:'12'},
+    'folder:full': {title:'Папка на полной доске', position:0, grid:12},
+    'folder:other': {title:'Другая папка', position:1, grid:12}
+  };
+  for (let i=2; i<144; i++) fullBoard['shortcut:full'+i] = {title:'Ярлык '+i, url:'https://example.net/'+i, position:i, grid:12};
+  localStorage.dashboard = JSON.stringify(fullBoard);
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(folder);
+  doc.querySelector('[data-folder="folder:full"]').click();
+  addInside();
+  chooseType('clock');
+  if (widgetForm().elements.widgetType.selectedOptions[0].disabled) throw Error('Hidden clock must be available inside a folder on a full board');
+  widgetForm().requestSubmit();
+  await until(() => /[AP]M/i.test(doc.querySelector('#folder-list #clock')?.textContent));
+  editFolder().click();
+  doc.querySelector('#folder-list [data-return="widget:clock"]').click();
+  await until(() => doc.querySelector('#folder-error').textContent.includes('нет свободного места'));
+  if (doc.querySelector('#board #clock') || !doc.querySelector('#folder-list #clock')) throw Error('Failed return changed the clock location');
+  doc.querySelector('#folder-close').click();
+  doc.querySelector('[data-folder="folder:other"]').click();
+  if (folderGrid().querySelector('.widget')) throw Error('Widgets from one folder appeared in another');
+  const crowdedFolder = {'folder:legacy': {title:'Большая папка', position:1, grid:12},
+    'widget:clock': {position:24, grid:12, width:2, height:2, format:'12'}};
+  for (let i=0; i<40; i++) crowdedFolder['shortcut:crowded'+i] = {title:'Ярлык '+i, url:'https://example.net/'+i, folderId:'folder:legacy', grid:12};
+  localStorage.dashboard = JSON.stringify(crowdedFolder);
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(folder);
+  folder().click();
+  const checkCrowded = () => {
+    checkSlots(41);
+    const grid = folderGrid();
+    if (grid.querySelectorAll('a').length !== 40 || grid.scrollHeight <= grid.clientHeight) throw Error('Large folders must keep every widget and scroll');
+    grid.scrollTop = grid.scrollHeight;
+    if (grid.lastElementChild.getBoundingClientRect().bottom > grid.getBoundingClientRect().bottom + 1) throw Error('Scrolling does not reach Add');
+    grid.scrollTop = 0;
+    return [...grid.children].filter(tile => tile.offsetTop === grid.firstElementChild.offsetTop).length;
+  };
+  const wideColumns = checkCrowded();
+  frame.width = 373; frame.height = 281;
+  if (checkCrowded() >= wideColumns) throw Error('The folder grid must use fewer columns at narrower widths');
+  frame.width = 720; frame.height = 480;
+  doc.querySelector('#folder-close').click();
+  openSettings();
+  doc.querySelector('#add-widget').click();
+  const iconPage = location.origin + '/site/path?tab=about#test';
+  widgetForm().elements.title.value = 'Сайт с иконкой';
+  widgetForm().elements.url.value = iconPage;
+  widgetForm().requestSubmit();
+  const directIcon = () => doc.querySelector('#board a[href="'+iconPage+'"] img');
+  await until(() => doc.querySelector('#board a[href="'+iconPage+'"]'));
+  if (!directIcon()) throw Error('New shortcut has no favicon image');
+  const boardLink = directIcon().closest('a');
+  if (boardLink.title !== iconPage || boardLink.querySelector('.title').textContent !== 'Сайт с иконкой') throw Error('Board shortcut must show the full service URL in the tooltip without changing its label');
+  await until(() => directIcon()?.naturalWidth === 3);
+  if (new URL(directIcon().currentSrc).pathname !== '/favicon.ico' || directIcon().alt !== '') throw Error('Shortcut icon must use the site root and not repeat its accessible label');
+  const checkIconBounds = img => {
+    const card = img.closest('a');
+    const icon = img.getBoundingClientRect();
+    const title = card.querySelector('.title').getBoundingClientRect();
+    const bounds = card.getBoundingClientRect();
+    if (!icon.width || Math.abs(icon.width - icon.height) > 1 || icon.top < bounds.top || icon.bottom > title.top || title.bottom > bounds.bottom) throw Error('Favicon must fit above the shortcut title');
+  };
+  checkIconBounds(directIcon());
+  frame.width = 373; frame.height = 281;
+  checkIconBounds(directIcon());
+  frame.width = 720; frame.height = 480;
+  folder().click();
+  const cachedPage = 'https://example.net/0';
+  const cachedIcon = () => folderGrid().querySelector('a[href="'+cachedPage+'"] img');
+  await until(() => cachedIcon()?.naturalWidth === 5);
+  const folderLink = cachedIcon().closest('a');
+  if (folderLink.title !== cachedPage || folderLink.querySelector('.title').textContent !== 'Ярлык 0') throw Error('Folder shortcut must show the service URL in the tooltip without changing its label');
+  if (cachedIcon().getBoundingClientRect().width < 54) throw Error('A folder shortcut should display a favicon at least 54 px wide at 720×480');
+  frame.width = 373; frame.height = 281;
+  checkIconBounds(cachedIcon());
+  if (cachedIcon().getBoundingClientRect().width < 48) throw Error('A folder favicon should remain prominent at 373×281');
+  frame.width = 720; frame.height = 480;
+  const cacheUrl = new URL(cachedIcon().currentSrc);
+  if (cacheUrl.pathname !== '/_favicon/' || cacheUrl.searchParams.get('pageUrl') !== cachedPage || cacheUrl.searchParams.get('size') !== '128') throw Error('Missing direct icon must fall back to a larger Chrome favicon');
+  checkIconBounds(cachedIcon());
+  const missingIcon = () => folderGrid().querySelector('a[href="https://example.net/1"] img');
+  await until(() => missingIcon()?.naturalWidth > 0);
+  if (!missingIcon().currentSrc.endsWith('/icons/shortcut-fallback.svg')) throw Error('Missing Chrome favicon must use the bundled placeholder');
+  const beforeContents = [...folderGrid().querySelectorAll('a')].map(link => link.href);
+  doc.querySelector('#folder-close').click();
+  const before = [cell(clock()), size(clock()), cell(folder()), cell(directIcon()), size(directIcon())].join('|');
+  let exported;
+  let downloadName;
+  view.URL.createObjectURL = blob => { exported = blob; return 'blob:fixture'; };
+  view.URL.revokeObjectURL = () => {};
+  view.HTMLAnchorElement.prototype.click = function () { downloadName = this.download; };
+  openSettings();
+  const exportButton = doc.querySelector('#export-config');
+  const importButton = doc.querySelector('#import-config');
+  if (exportButton?.textContent !== 'Экспорт конфигурации' || importButton?.textContent !== 'Импорт конфигурации' || !settings().contains(exportButton) || !settings().contains(importButton)) throw Error('Missing configuration actions in board settings');
+  exportButton.click();
+  await until(() => exported && downloadName);
+  const exportedText = await exported.text();
+  if (exported.type !== 'application/json' || !downloadName.endsWith('.json') || JSON.parse(exportedText).widgets.length !== 43) throw Error('Download does not contain all active widgets');
+  localStorage.dashboard = JSON.stringify({'widget:clock':{hidden:true}, 'shortcut:old':{title:'Старый', url:'https://example.net/old'}, unrelated:'keep'});
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(() => doc.querySelector('[data-id="shortcut:old"]'));
+  const pick = text => {
+    openSettings();
+    let input;
+    const win = frame.contentWindow;
+    win.HTMLInputElement.prototype.click = function () { input = this; };
+    doc.querySelector('#import-config').click();
+    if (input?.type !== 'file' || !input.accept.split(',').includes('.json')) throw Error('Import did not invoke the JSON file picker');
+    const files = new win.DataTransfer();
+    files.items.add(new win.File([text], 'dashboard.json', {type:'application/json'}));
+    input.files = files.files;
+    input.dispatchEvent(new win.Event('change'));
+  };
+  pick(exportedText);
+  await until(() => doc.querySelector('#import-dialog')?.open);
+  doc.querySelector('#import-dialog [data-cancel]').click();
+  if (!doc.querySelector('[data-id="shortcut:old"]')) throw Error('Cancelling import replaced the board');
+  if (settings().open) doc.querySelector('#close-settings').click();
+  pick(exportedText);
+  await until(() => doc.querySelector('#import-dialog').open);
+  doc.querySelector('#import-dialog [type=submit]').click();
+  await until(() => folder() && directIcon() && !doc.querySelector('[data-id="shortcut:old"]'));
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(folder);
+  if ([cell(clock()), size(clock()), cell(folder()), cell(directIcon()), size(directIcon())].join('|') !== before) throw Error('Import did not restore rendered positions and sizes after reload');
+  if (JSON.parse(localStorage.dashboard).unrelated !== 'keep') throw Error('Import changed unrelated storage');
+  folder().click();
+  const restored = [...folderGrid().querySelectorAll('a')].map(link => link.href);
+  if (restored.length !== 40 || restored.join('|') !== beforeContents.join('|')) throw Error('Import did not restore ordered folder contents');
+  doc.querySelector('#folder-close').click();
+  const saved = localStorage.dashboard;
+  pick('{');
+  await until(() => doc.querySelector('#config-error')?.textContent.includes('JSON'));
+  if (doc.querySelector('#import-dialog').open || localStorage.dashboard !== saved) throw Error('Invalid JSON changed saved board');
+  const fixture = {
+    'folder:text': {title:'Резервные копии', position:0, grid:12},
+    'shortcut:text': {title:'Удалённый доступ', url:iconPage, position:1, grid:12},
+    'shortcut:long': {title:'Видеонаблюдение'.repeat(5), url:iconPage, position:2, grid:12, height:3, width:2},
+  };
+  localStorage.dashboard = JSON.stringify(fixture);
+  ready=loaded(); frame.contentWindow.location.reload(); await ready;
+  doc=frame.contentDocument; await until(folder);
+  const textCard = id => doc.querySelector('[data-id="'+id+'"] .card');
+  const checkTextFits = card => {
+    const bounds = card.getBoundingClientRect();
+    const controls = card.parentElement.querySelector('.widget-actions')?.getBoundingClientRect();
+    const bottom = controls ? controls.top : bounds.bottom;
+    for (const child of card.children) {
+      if (child.matches('.host') && frame.contentWindow.getComputedStyle(child).display === 'none') continue;
+      const rect = child.getBoundingClientRect();
+      if (!rect.height || rect.top < bounds.top || rect.bottom > bottom + .5) throw Error('Widget contents cross the vertical boundary: '+card.title);
+    }
+  };
+  frame.width = 1600; frame.height = 1080;
+  const largeShortcut = textCard('shortcut:long');
+  if (Math.abs(largeShortcut.querySelector('img').getBoundingClientRect().width - 120) > 1) throw Error('A large shortcut must support a 120 px favicon (3× the old 40 px maximum)');
+  if (!largeShortcut.querySelector('.host').getBoundingClientRect().height) throw Error('A large shortcut should still display the host');
+  checkTextFits(largeShortcut);
+  frame.width = 720; frame.height = 480;
+  const label = folder().querySelector('.title');
+  if (label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight || label.getBoundingClientRect().height < parseFloat(frame.contentWindow.getComputedStyle(label).lineHeight) * 1.8) throw Error('Compact folder should display both words of its name on two lines');
+  for (const editing of [false, true]) {
+    if (editing) toggleLayout();
+    for (const [width, height] of [[720,480], [373,281], [720,960], [1600,360]]) {
+      frame.width = width; frame.height = height;
+      for (const id of Object.keys(fixture)) checkTextFits(textCard(id));
+    }
+  }
+  document.querySelector('#result').textContent='PASS';
+} catch(error) { document.querySelector('#result').textContent='FAIL: '+error.message; }
+</script>`;
+const bridge = `Object.defineProperty(window, 'chrome', {value: {runtime: {getURL: path => new URL(path, location.origin).href}, storage: {local: {
+async get(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); return key===null ? state : {[key]:state[key]}; },
+async set(items) { localStorage.dashboard=JSON.stringify({...JSON.parse(localStorage.dashboard ?? '{}'), ...items}); },
+async remove(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); delete state[key]; localStorage.dashboard=JSON.stringify(state); }
+}, onChanged: {addListener() {}}}}});`;
+const server = createServer(async (req, res) => {
+  try {
+    if (req.url === '/') return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(harness);
+    if (req.url === '/bridge.js') return res.writeHead(200, {'Content-Type':'text/javascript'}).end(bridge);
+    if (req.url === '/favicon.ico' && !req.headers.referer) {
+      return res.writeHead(200, {'Content-Type':'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"><path d="M0 0h3v3H0z"/></svg>');
+    }
+    const request = new URL(req.url, 'http://127.0.0.1');
+    if (request.pathname === '/_favicon/' && request.searchParams.get('pageUrl') === 'https://example.net/0') {
+      return res.writeHead(200, {'Content-Type':'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"><path d="M0 0h5v5H0z"/></svg>');
+    }
+    if (req.url === '/icons/shortcut-fallback.svg') {
+      const icon = await readFile(new URL('icons/shortcut-fallback.svg', source));
+      return res.writeHead(200, {'Content-Type':'image/svg+xml'}).end(icon);
+    }
+    const name = req.url.slice(1);
+    if (!/^[\w.-]+\.(html|css|mjs)$/.test(name)) return res.writeHead(404).end();
+    const data = await readFile(new URL(name, source), 'utf8');
+    const types = {html:'text/html; charset=utf-8', css:'text/css', mjs:'text/javascript'};
+    res.writeHead(200, {'Content-Type':types[name.split('.').at(-1)], 'Content-Security-Policy':"script-src 'self' 'unsafe-inline'; object-src 'none'; img-src 'self'"});
+    res.end(name.endsWith('.html') ? data.replace('<head>', '<head><script src="/bridge.js"></script>') : data);
+  } catch { res.writeHead(404).end(); }
+});
+const profile = await mkdtemp(join(tmpdir(), 'dashboard-chrome-'));
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+try {
+  const child = spawn(process.env.CHROME_BIN || 'google-chrome', ['--headless', '--disable-gpu', '--disable-background-networking', '--no-first-run', `--user-data-dir=${profile}`, '--dump-dom', '--virtual-time-budget=7000', `http://127.0.0.1:${server.address().port}/`]);
+  let stdout = '', stderr = '';
+  child.stdout.on('data', data => stdout += data);
+  child.stderr.on('data', data => stderr += data);
+  const timer = setTimeout(() => child.kill('SIGKILL'), 25000);
+  try {
+    const code = await new Promise((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
+    assert.equal(code, 0, stderr);
+    assert.match(stdout.match(/<output id="result">[^<]*<\/output>/)?.[0] ?? stdout, /^<output id="result">PASS<\/output>$/);
+    assert.ok(manifest.permissions?.includes('favicon'), 'Manifest must allow the Chrome favicon fallback');
+    console.log('PASS: Chrome verified board and folders, vertical text fitting, favicons and JSON import/export (test storage and favicon API).');
+  } finally { clearTimeout(timer); }
+} finally { server.close(); }
