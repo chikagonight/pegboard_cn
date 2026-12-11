@@ -35,6 +35,11 @@ h2 { font-size: 1.25rem; }
 #date::first-letter { text-transform: uppercase; }
 a.card { color: var(--ink); text-decoration: none; font-weight: 600; }
 a.card:hover { border-color: var(--accent); }
+[data-service-status] { --service-color: light-dark(#16743a, #56d785); }
+[data-service-status="unavailable"] { --service-color: light-dark(#bf302b, #ff7169); }
+[data-service-status]::before { content: ''; display: inline-block; width: .5em; height: .5em; margin-inline-end: .4em; border-radius: 50%; background: var(--service-color); }
+a.card[data-service-status] { position: relative; }
+a.card[data-service-status]::before { position: absolute; z-index: 1; inset: 3px auto auto 3px; width: min(8px, 20cqw, 20cqh); height: auto; margin: 0; aspect-ratio: 1; box-shadow: 0 0 0 1px var(--paper); }
 .shortcut-icon { width: 1em; height: 1em; object-fit: contain; vertical-align: middle; }
 .card .shortcut-icon { width: min(7.5rem, 78cqw, calc(var(--content-height) * .54)); height: auto; aspect-ratio: 1; flex: none; }
 .folder-card { align-items: center; min-height: 0; font-weight: 600; }
@@ -90,6 +95,10 @@ dialog::backdrop { background: #10150e88; }
 .settings-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
 .settings-actions, #shortcut-form fieldset:not([hidden]) { display: grid; gap: .6rem; }
 .settings-actions button { text-align: start; }
+#update-status, #availability-message { margin: .6rem 0 0; font-size: .9rem; }
+#update-status:empty, #availability-message:empty { margin: 0; }
+#update-link { display: inline-block; margin-top: .35rem; color: var(--ink); }
+#update-link[hidden] { display: none; }
 #shortcut-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 form, label { display: grid; gap: .4rem; }
 form { gap: .85rem; }

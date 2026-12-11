@@ -33,6 +33,19 @@ try {
     gear().click();
     if (!settings().open) throw Error('Settings did not open');
   };
+  openSettings();
+  if (frame.contentWindow.updateChecks !== 0) throw Error('Opening settings checked for updates automatically');
+  doc.querySelector('#check-update').click();
+  const updateLink = doc.querySelector('#update-link');
+  await until(() => !updateLink.hidden);
+  if (!doc.querySelector('#update-status').textContent.includes('0.4.10') ||
+      !updateLink.href.endsWith('/releases/download/v0.4.10/extension_archive.zip') ||
+      frame.contentWindow.updateChecks !== 1) throw Error('The update menu did not offer the newer release archive');
+  frame.contentWindow.latestReleaseMissing = true;
+  doc.querySelector('#check-update').click();
+  await until(() => doc.querySelector('#update-status').textContent.includes('пока нет доступной версии'));
+  if (!updateLink.hidden || !doc.querySelector('#update-status').textContent.includes('0.4.9')) throw Error('Empty releases did not clear the download or show the installed version');
+  doc.querySelector('#close-settings').click();
   const toggleLayout = () => {
     openSettings();
     doc.querySelector('#edit-layout').click();
@@ -66,6 +79,28 @@ try {
   const legacy = () => doc.querySelector('#board a[href="https://example.net/"]');
   const added = () => doc.querySelector('#board a[href="https://example.org/docs"]');
   if (!legacy()) throw Error('Legacy shortcut missing');
+  const migrated = () => doc.querySelector('#board a[href="https://example.net/moved"]');
+  if (legacy().dataset.serviceStatus || frame.contentWindow.serviceChecks.length) throw Error('Service was checked before permission');
+  openSettings();
+  const declaredHosts = frame.contentWindow.optionalHostPermissions;
+  frame.contentWindow.optionalHostPermissions = [];
+  doc.querySelector('#enable-availability').click();
+  if (!doc.querySelector('#availability-message').textContent.includes('chrome://extensions') ||
+      frame.contentWindow.requestedServiceOrigins) throw Error('Stale manifest did not offer reload before requesting permissions');
+  frame.contentWindow.optionalHostPermissions = declaredHosts;
+  frame.contentWindow.permissionRequestError = 'Permissions are blocked by enterprise policy.';
+  doc.querySelector('#enable-availability').click();
+  await until(() => doc.querySelector('#availability-message').textContent.includes('политикой Chrome'));
+  frame.contentWindow.permissionRequestError = '';
+  doc.querySelector('#enable-availability').click();
+  await until(() => legacy().dataset.serviceStatus === 'available' && migrated().dataset.serviceStatus === 'unavailable');
+  if (frame.contentWindow.requestedServiceOrigins.join(',') !== 'https://example.net/*') throw Error('Host permission was not limited to shortcut addresses');
+  if (!legacy().title.includes('Сервис доступен') || migrated().getAttribute('aria-description') !== 'Сервис недоступен') throw Error('Missing textual service status');
+  const dot = link => frame.contentWindow.getComputedStyle(link, '::before');
+  if (dot(legacy()).content === 'none' || dot(legacy()).backgroundColor === dot(migrated()).backgroundColor) throw Error('Missing two distinct service dot colors');
+  frame.contentWindow.revokeServicePermissions();
+  await until(() => !legacy().dataset.serviceStatus && !migrated().dataset.serviceStatus);
+  doc.querySelector('#close-settings').click();
   openSettings();
   doc.querySelector('#close-settings').click();
   if (settings().open || doc.activeElement !== gear()) throw Error('Closing settings did not return focus to the gear');
@@ -276,6 +311,13 @@ try {
   await until(inside);
   checkSlots(2);
   if (doc.querySelector('#board a[href="https://example.org/folder-only"]')) throw Error('Folder contents leaked onto the board');
+  doc.querySelector('#folder-close').click();
+  openSettings();
+  doc.querySelector('#enable-availability').click();
+  await until(() => frame.contentWindow.serviceChecks.includes('https://example.org/folder-only'));
+  doc.querySelector('#close-settings').click();
+  folder().click();
+  await until(() => inside()?.dataset.serviceStatus === 'available');
   ready=loaded(); frame.contentWindow.location.reload(); await ready;
   doc=frame.contentDocument; await until(folder);
   folder().click();
@@ -502,7 +544,41 @@ try {
   document.querySelector('#result').textContent='PASS';
 } catch(error) { document.querySelector('#result').textContent='FAIL: '+error.message; }
 </script>`;
-const bridge = `Object.defineProperty(window, 'chrome', {value: {runtime: {getURL: path => new URL(path, location.origin).href}, storage: {local: {
+const bridge = `window.updateChecks = 0;
+window.optionalHostPermissions = ['http://*/*', 'https://*/*'];
+window.serviceChecks = [];
+const serviceOrigins = new Set();
+const permissionAdded = new Set(), permissionRemoved = new Set();
+const permissions = {
+  async contains({origins}) { return origins.every(origin => serviceOrigins.has(origin)); },
+  async request({origins}) {
+    if (window.permissionRequestError) throw Error(window.permissionRequestError);
+    window.requestedServiceOrigins = origins;
+    for (const origin of origins) serviceOrigins.add(origin);
+    for (const notify of permissionAdded) notify({origins});
+    return true;
+  },
+  onAdded: {addListener: listener => permissionAdded.add(listener)},
+  onRemoved: {addListener: listener => permissionRemoved.add(listener)}
+};
+window.revokeServicePermissions = () => {
+  const origins = [...serviceOrigins];
+  serviceOrigins.clear();
+  for (const notify of permissionRemoved) notify({origins});
+};
+window.fetch = async (url, options) => {
+  if (options?.method === 'HEAD') {
+    if (!serviceOrigins.has(new URL(url).origin + '/*')) throw Error('Missing host grant');
+    window.serviceChecks.push(url);
+    return new Response(null, {status: url.endsWith('/moved') ? 503 : 204});
+  }
+  if (url !== 'https://api.github.com/repos/chikagonight/pegboard_cn/releases/latest') throw Error('Unexpected request: ' + url);
+  window.updateChecks++;
+  if (window.latestReleaseMissing) return new Response(null, {status:404});
+  return Response.json({tag_name:'v0.4.10', assets:[{name:'extension_archive.zip'}]});
+};
+Object.defineProperty(window, 'chrome', {value: {permissions, runtime: {
+getManifest: () => ({version:'0.4.9', optional_host_permissions: window.optionalHostPermissions}), getURL: path => new URL(path, location.origin).href}, storage: {local: {
 async get(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); return key===null ? state : {[key]:state[key]}; },
 async set(items) { localStorage.dashboard=JSON.stringify({...JSON.parse(localStorage.dashboard ?? '{}'), ...items}); },
 async remove(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); delete state[key]; localStorage.dashboard=JSON.stringify(state); }
@@ -543,6 +619,6 @@ try {
     assert.equal(code, 0, stderr);
     assert.match(stdout.match(/<output id="result">[^<]*<\/output>/)?.[0] ?? stdout, /^<output id="result">PASS<\/output>$/);
     assert.ok(manifest.permissions?.includes('favicon'), 'Manifest must allow the Chrome favicon fallback');
-    console.log('PASS: Chrome verified board and folders, vertical text fitting, favicons and JSON import/export (test storage and favicon API).');
+    console.log('PASS: Chrome verified board and folders, service indicators, vertical text fitting, favicons and JSON import/export (test APIs).');
   } finally { clearTimeout(timer); }
 } finally { server.close(); }

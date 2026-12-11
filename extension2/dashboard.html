@@ -44,10 +44,15 @@
       <button id="edit-layout" type="button">Изменить раскладку</button>
       <button id="import-config" type="button">Импорт конфигурации</button>
       <button id="export-config" type="button">Экспорт конфигурации</button>
+      <button id="enable-availability" type="button" hidden>Разрешить проверку доступности</button>
+      <button id="check-update" type="button">Проверить обновления</button>
       <button id="show-overflow" type="button" hidden></button>
     </div>
     <input id="config-file" type="file" accept=".json,application/json" hidden>
     <p id="config-error" class="dialog-error" role="alert"></p>
+    <p id="availability-message" role="status"></p>
+    <p id="update-status" role="status"></p>
+    <a id="update-link" target="_blank" rel="noopener noreferrer" hidden></a>
   </dialog>
   <dialog id="import-dialog" aria-labelledby="import-heading" aria-describedby="import-description">
     <form id="import-form">

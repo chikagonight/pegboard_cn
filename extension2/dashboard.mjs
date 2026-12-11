@@ -4,6 +4,9 @@ import { dashboardStore } from './storage.mjs';
 import { bindWidgetEditing } from './widget-editing.mjs';
 import { isFolder, partitionWidgets, planFolderMove } from './folders.mjs';
 import { bindConfigurationActions } from './configuration-actions.mjs';
+import { bindReleaseUpdates } from './release-updates.mjs';
+import { bindShortcutAvailability } from './shortcut-availability.mjs';
+import { shortcutPrefix } from './shortcuts.mjs';
 
 const $ = id => document.getElementById(id);
 const timeFormat = new Intl.DateTimeFormat('ru-RU', {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
@@ -30,6 +33,8 @@ const edit = $('edit-layout');
 const overflowButton = $('show-overflow');
 const widgetEditing = bindWidgetEditing(store, refreshBoard);
 bindConfigurationActions(store, refreshBoard);
+bindReleaseUpdates($('check-update'), $('update-status'), $('update-link'));
+const availability = bindShortcutAvailability($('enable-availability'), $('availability-message'), chrome.permissions);
 let revision = 0;
 let layout;
 let savedClock;
@@ -73,6 +78,7 @@ function shortcutLink(item, card = false) {
   link.href = item.url;
   const page = new URL(item.url);
   link.title = page.href;
+  availability.decorate(link);
   if (!card) {
     link.append(shortcutIcon(page), ' ', item.title);
     return link;
@@ -277,6 +283,7 @@ async function refreshBoard() {
     savedFolders = new Map(boardItems.filter(isFolder).map(folder => [folder.id, folder]));
     folderContents = contents;
     layout = arrange(boardItems);
+    availability.setShortcuts(items.filter(item => item.id.startsWith(shortcutPrefix)).map(item => item.url));
     renderBoard(layout);
     if (folderDialog.open) renderFolder();
     $('status').textContent = '';
