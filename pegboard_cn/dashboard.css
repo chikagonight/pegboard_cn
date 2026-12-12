@@ -107,6 +107,33 @@ input, select { font: inherit; color: inherit; width: 100%; min-height: 44px; ba
 .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 #form-error, .dialog-error { color: var(--danger); font-size: .9rem; }
 
+.vault-card { align-items: center; min-height: 0; color: var(--accent); }
+.vault-card span { font: 700 min(1.7rem, 27cqw, calc(var(--content-height) * .65))/1 monospace; }
+.vault-connection-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+#vault-help, #vault-connection-status { font-size: .9rem; color: var(--muted); }
+#vault-connection-status:empty, #vault-status:empty { display: none; }
+#vault-dialog { width: min(36rem, calc(100dvw - 1rem)); height: min(34rem, calc(100dvh - 1rem)); padding: clamp(.5rem, 2vmin, 1rem); }
+#vault-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: .55rem; }
+.vault-toolbar, .vault-search { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.vault-toolbar .icon-button { flex: 0 0 30px; font-size: 1.2rem; }
+.vault-search { flex: 1; background: var(--page); border: 1px solid var(--line); border-radius: 7px; padding-inline: .5rem; }
+.vault-search > svg { width: 1.1rem; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; }
+.vault-search input { min-width: 0; min-height: 36px; border: 0; background: transparent; padding: .3rem; }
+.vault-search input::-webkit-search-cancel-button { display: none; }
+.vault-search .icon-button { background: transparent; }
+.vault-table-wrap { min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--page); }
+.vault-table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: start; font-size: .92rem; }
+.vault-table th { position: sticky; top: 0; z-index: 1; background: var(--paper); text-align: start; }
+.vault-table th, .vault-table td { border-bottom: 1px solid var(--line); padding: .35rem .55rem; overflow-wrap: anywhere; }
+.vault-table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--line); }
+.vault-table td:nth-child(2) { color: var(--muted); cursor: pointer; }
+.vault-table tr:has([aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 16%, var(--paper)); }
+.vault-table button { width: 100%; min-height: 1.5rem; border: 0; background: transparent; padding: 0; text-align: start; overflow-wrap: anywhere; }
+.vault-table button:focus-visible { outline-offset: 1px; }
+#vault-status { position: sticky; bottom: 0; padding: .4rem .55rem; color: var(--muted); background: var(--paper); font-size: .9rem; }
+.vault-actions { flex-wrap: wrap; }
+.vault-actions button { min-height: 34px; padding: .3rem .55rem; font-size: .9rem; }
+
 #rate-pairs { display: grid; gap: .4rem; }
 .rate-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: .4rem; }
 .rates-card {

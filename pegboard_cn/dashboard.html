@@ -71,6 +71,7 @@
         <option value="folder" id="folder-option">Папка</option>
         <option value="rates" id="rates-option">Курсы валют</option>
         <option value="player" id="player-option">Плеер YouTube</option>
+        <option value="vault" id="vault-option">Пароли passwordSafe</option>
         <option value="move" id="move-option" hidden disabled>Переместить с доски</option>
       </select></label>
       <fieldset id="shortcut-fields" aria-label="Параметры ярлыка">
@@ -96,9 +97,45 @@
       <fieldset id="move-fields" aria-label="Перенос с доски" hidden disabled>
         <label>Виджет на доске <select name="widget" required></select></label>
       </fieldset>
+      <fieldset id="vault-fields" aria-label="Подключение passwordSafe" hidden disabled>
+        <label>Ключ API passwordSafe
+          <input id="vault-key" type="password" autocomplete="off" spellcheck="false" maxlength="97" aria-describedby="vault-help">
+        </label>
+        <p id="vault-help">Выдайте ключ на всё хранилище в «Внешних приложениях» passwordSafe.</p>
+        <div class="vault-connection-actions">
+          <button id="vault-connect" type="button">Подключить</button>
+          <button id="vault-disconnect" type="button">Отключить</button>
+        </div>
+        <p id="vault-connection-status" role="status"></p>
+      </fieldset>
       <p id="form-error" role="alert"></p>
       <div class="actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="primary">Сохранить</button></div>
     </form>
+  </dialog>
+  <dialog id="vault-dialog" aria-label="Пароли passwordSafe" closedby="any">
+    <div class="vault-toolbar">
+      <div class="vault-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+        <input id="vault-search" type="search" aria-label="Поиск по записям passwordSafe" placeholder="Поиск по записям" autocomplete="off" autofocus>
+        <button id="vault-clear" class="icon-button" type="button" aria-label="Очистить поиск" title="Очистить поиск">×</button>
+      </div>
+      <button id="vault-settings" class="icon-button" type="button" aria-label="Настройки подключения" title="Настройки подключения">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 3.1 1.5.9 3-.9 2 3.5-2.4 2.4v2l2.4 2.4-2 3.5-3-.9-1.5.9L14 22h-4l-.6-3.1-1.5-.9-3 .9-2-3.5 2.4-2.4v-2L3.1 8.6l2-3.5 3 .9 1.5-.9z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+      <form method="dialog"><button class="icon-button" aria-label="Закрыть список паролей" title="Закрыть">×</button></form>
+    </div>
+    <div class="vault-table-wrap">
+      <table class="vault-table">
+        <thead><tr><th scope="col">Запись</th><th scope="col">Сервис</th></tr></thead>
+        <tbody id="vault-records"></tbody>
+      </table>
+      <p id="vault-status" role="status"></p>
+    </div>
+    <div class="actions vault-actions">
+      <button id="vault-copy-login" type="button" disabled>Копировать логин</button>
+      <button id="vault-copy-password" type="button" disabled>Копировать пароль</button>
+      <button id="vault-visit" class="primary" type="button" disabled>Перейти</button>
+    </div>
   </dialog>
   <template id="player-template">
     <section class="card player-card" aria-label="Плеер YouTube">

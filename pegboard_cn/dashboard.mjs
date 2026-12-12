@@ -13,6 +13,8 @@ import { bindRatesCards } from './rates-card.mjs';
 
 import { isPlayer, playerTitle, playlistUrl } from './youtube.mjs';
 import { bindYouTubePlayer } from './youtube-player.mjs';
+import { isVault, vaultTitle } from './passwordsafe.mjs';
+import { bindVaultPopup } from './passwordsafe-widget.mjs';
 
 const $ = id => document.getElementById(id);
 const timeFormat = new Intl.DateTimeFormat('ru-RU', {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
@@ -43,6 +45,10 @@ bindReleaseUpdates($('check-update'), $('update-status'), $('update-link'));
 const availability = bindShortcutAvailability($('enable-availability'), $('availability-message'), chrome.permissions);
 const rates = bindRatesCards(chrome.permissions);
 const youtubePlayer = bindYouTubePlayer(chrome, item => widgetEditing.openWidget(item));
+const vaultButton = bindVaultPopup(chrome.runtime, item => {
+  if ($('overflow-dialog').open) $('overflow-dialog').close();
+  widgetEditing.openWidget(item);
+});
 let revision = 0;
 let layout;
 let savedClock;
@@ -163,6 +169,7 @@ function widgetName(item) {
   if (item.id === clockId) return 'Часы и дата';
   if (isRates(item)) return ratesTitle;
   if (isPlayer(item)) return playerTitle;
+  if (isVault(item)) return vaultTitle;
   return item.title;
 }
 
@@ -234,6 +241,7 @@ function renderBoard({ cells, widgets, overflow }) {
   const rendered = widgets.map(item => {
     const { position } = item;
     const player = isPlayer(item);
+    const vault = isVault(item);
     const widget = mountedPlayers.get(item.id) ?? document.createElement('div');
     widget.className = player ? 'widget player-widget' : 'widget';
     widget.dataset.id = item.id;
@@ -243,9 +251,10 @@ function renderBoard({ cells, widgets, overflow }) {
     const content = isClock ? clockCard(item)
       : isRates(item) ? rates.card(item)
         : player ? youtubePlayer.card(item)
-          : isFolder(item) ? folderButton(item, true) : shortcutLink(item, true);
+          : vault ? vaultButton(item, true)
+            : isFolder(item) ? folderButton(item, true) : shortcutLink(item, true);
     if (editing && !isClock && !player) {
-      if (isRates(item)) content.inert = true;
+      if (isRates(item) || vault) content.inert = true;
       else content.tabIndex = -1;
     }
     for (const child of [...widget.children]) {
@@ -299,7 +308,7 @@ function renderBoard({ cells, widgets, overflow }) {
   const hiddenWidgets = overflow.filter(item => item.id !== clockId);
   $('overflow-list').replaceChildren(...hiddenWidgets.map(item => {
     const li = document.createElement('li');
-    if (isRates(item) || isPlayer(item)) {
+    if (isRates(item) || isPlayer(item) || isVault(item)) {
       li.className = 'card-overflow';
       const actions = document.createElement('div');
       actions.className = 'actions';
@@ -319,7 +328,7 @@ function renderBoard({ cells, widgets, overflow }) {
         link.rel = 'noopener noreferrer';
         link.textContent = playerTitle;
         li.append(link, actions);
-      } else li.append(rates.card(item), actions);
+      } else li.append(isVault(item) ? vaultButton(item) : rates.card(item), actions);
     } else li.append(isFolder(item) ? folderButton(item) : shortcutLink(item));
     return li;
   }));

@@ -4,6 +4,7 @@ import { createShortcut, shortcutPrefix } from './shortcuts.mjs';
 
 import { createRates, ratesMinimum, ratesPrefix } from './rates.mjs';
 import { createPlayer, playerMinimum, playerPrefix } from './youtube.mjs';
+import { vaultPrefix } from './passwordsafe.mjs';
 
 const version = 1;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -14,6 +15,7 @@ const invalid = message => new RangeError(message);
 function widgetType(id) {
   if (id.startsWith(ratesPrefix) && id.length > ratesPrefix.length) return 'rates';
   if (id.startsWith(playerPrefix) && id.length > playerPrefix.length) return 'player';
+  if (id.startsWith(vaultPrefix) && id.length > vaultPrefix.length) return 'vault';
   if (id === clockId) return 'clock';
   if (id.startsWith(folderPrefix) && id.length > folderPrefix.length) return 'folder';
   if (id.startsWith(shortcutPrefix) && id.length > shortcutPrefix.length) return 'shortcut';
@@ -23,6 +25,7 @@ function details(type, item) {
   if (type === 'clock') return { format: item.format === '12' ? '12' : '24' };
   if (type === 'rates') return { pairs: item.pairs };
   if (type === 'player') return { playlistId: item.playlistId };
+  if (type === 'vault') return {};
   if (type === 'folder') return { title: item.title };
   return { title: item.title, url: item.url };
 }
@@ -68,7 +71,8 @@ export function importConfiguration(text) {
     } else if (type === 'player') {
       if (width < playerMinimum || height < playerMinimum) throw invalid('Плеер должен занимать минимум 2 × 2 клетки.');
       data = createPlayer(item.playlistId);
-    } else if (type === 'folder' && typeof item.title === 'string') data = createFolder(item.title);
+    } else if (type === 'vault') data = {};
+    else if (type === 'folder' && typeof item.title === 'string') data = createFolder(item.title);
     else if (type === 'shortcut' && typeof item.title === 'string' && typeof item.url === 'string') {
       data = createShortcut(item.title, item.url);
     } else throw invalid('Не указаны обязательные настройки виджета.');

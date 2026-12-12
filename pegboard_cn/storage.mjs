@@ -4,8 +4,9 @@ import { shortcutPrefix } from './shortcuts.mjs';
 
 import { ratesPrefix } from './rates.mjs';
 import { playerPrefix } from './youtube.mjs';
+import { vaultPrefix } from './passwordsafe.mjs';
 
-const isStoredWidget = key => [shortcutPrefix, folderPrefix, ratesPrefix, playerPrefix].some(prefix => key.startsWith(prefix));
+const isStoredWidget = key => [shortcutPrefix, folderPrefix, ratesPrefix, playerPrefix, vaultPrefix].some(prefix => key.startsWith(prefix));
 const oldSide = 6;
 
 function readWidget(id, record = {}) {
@@ -37,6 +38,9 @@ export function dashboardStore(storage) {
     },
     async addPlayer(player, placement) {
       await storage.local.set({[playerPrefix + crypto.randomUUID()]: { ...player, ...placement, grid: side }});
+    },
+    async addVault(position) {
+      await storage.local.set({[vaultPrefix + crypto.randomUUID()]: { position, grid: side }});
     },
     async saveLayout(widgets) {
       await storage.local.set(Object.fromEntries(widgets.map(({ id, ...record }) => [id, { ...record, grid: side }])));

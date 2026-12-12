@@ -46,3 +46,9 @@ test('an empty board import replaces only board records in a single storage writ
   assert.equal(state.unrelated, 'keep');
   assert.deepEqual(arrange(await store.list()).widgets, []);
 });
+test('exports and restores only the passwordSafe widget placement', () => {
+  const widget = { id: 'vault:test', position: 21, width: 3, height: 2, folderId: null };
+  const state = JSON.parse(exportConfiguration([{ ...widget, unrelated: 'discarded' }]));
+  assert.deepEqual(state.widgets, [widget]);
+  assert.deepEqual(importConfiguration(JSON.stringify(state)), [widget]);
+});

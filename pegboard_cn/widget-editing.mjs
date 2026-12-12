@@ -5,6 +5,8 @@ import { canPlaceInFolder, createFolder, isFolder, partitionWidgets, planFolderM
 import { createRates, cryptoCodes, defaultPairs, fiatCodes, isRates, maxPairs, ratesMinimum, ratesTitle } from './rates.mjs';
 
 import { isPlayer, parsePlaylist, playerDefaultHeight, playerDefaultWidth, playerMinimum, playerTitle, playlistUrl } from './youtube.mjs';
+import { isVault } from './passwordsafe.mjs';
+import { bindVaultSettings } from './passwordsafe-widget.mjs';
 
 const $ = id => document.getElementById(id);
 
@@ -102,6 +104,7 @@ export function bindWidgetEditing(store, refresh) {
   const playerFields = $('player-fields');
   const rateFields = $('rates-fields');
   const ratePairs = bindRatePairs();
+  const showVaultSettings = bindVaultSettings(chrome);
   const moveFields = $('move-fields');
   const widgetType = $('shortcut-form').elements.widgetType;
   const showFields = () => {
@@ -110,12 +113,14 @@ export function bindWidgetEditing(store, refresh) {
     const showPlayer = widgetType.value === 'player';
     playerFields.disabled = playerFields.hidden = !showPlayer;
     const showRates = widgetType.value === 'rates';
+    const showVault = widgetType.value === 'vault';
+    showVaultSettings(showVault);
     rateFields.disabled = rateFields.hidden = !showRates;
     const showMove = widgetType.value === 'move';
     clockFields.disabled = clockFields.hidden = !showClock;
     folderFields.disabled = folderFields.hidden = !showFolder;
     moveFields.disabled = moveFields.hidden = !showMove;
-    shortcutFields.disabled = shortcutFields.hidden = showClock || showFolder || showMove || showRates || showPlayer;
+    shortcutFields.disabled = shortcutFields.hidden = showClock || showFolder || showMove || showRates || showPlayer || showVault;
   };
   widgetType.addEventListener('change', showFields);
   let editedId;
@@ -139,6 +144,14 @@ export function bindWidgetEditing(store, refresh) {
       return store.update(clockId, { ...placement, hidden: false, format: fields.clockFormat.value });
     }
     const type = fields.widgetType.value;
+    if (type === 'vault') {
+      if (editedId) return;
+      if (destinationFolder) throw new RangeError('Этот виджет можно добавить только на доску.');
+      const { boardItems } = partitionWidgets(await store.list());
+      const position = findFreePosition(arrange(boardItems).cells, 1, 1);
+      if (position === -1) throw new RangeError('На сетке больше нет свободных ячеек.');
+      return store.addVault(position);
+    }
     if (type === 'rates' || type === 'player') {
       const player = type === 'player';
       const widget = player ? parsePlaylist(fields.playlist.value) : createRates(ratePairs.pairs());
@@ -191,6 +204,9 @@ export function bindWidgetEditing(store, refresh) {
         $('dialog-heading').textContent = folderId ? 'Добавить виджет в папку' : 'Добавить виджет';
         widgetTypeLabel.hidden = widgetType.disabled = false;
         $('folder-option').disabled = Boolean(folderId);
+        const vault = $('vault-option');
+        vault.hidden = Boolean(folderId);
+        vault.disabled = vault.hidden || !layout.cells.includes(null);
         for (const [type, name, minimum] of [['rates', ratesTitle, ratesMinimum], ['player', playerTitle, playerMinimum]]) {
           const option = $(`${type}-option`);
           option.hidden = Boolean(folderId);
@@ -222,11 +238,12 @@ export function bindWidgetEditing(store, refresh) {
       const folder = isFolder(item);
       const rates = isRates(item);
       const player = isPlayer(item);
-      const type = folder ? 'folder' : rates ? 'rates' : player ? 'player' : 'shortcut';
+      const vault = isVault(item);
+      const type = folder ? 'folder' : rates ? 'rates' : player ? 'player' : vault ? 'vault' : 'shortcut';
       openShortcut(fields => {
-        $('dialog-heading').textContent = folder ? 'Переименовать папку' : rates ? 'Настроить курсы валют' : player ? 'Настроить плеер YouTube' : 'Изменить ярлык';
+        $('dialog-heading').textContent = vault ? 'Подключение passwordSafe' : folder ? 'Переименовать папку' : rates ? 'Настроить курсы валют' : player ? 'Настроить плеер YouTube' : 'Изменить ярлык';
         widgetTypeLabel.hidden = widgetType.disabled = true;
-        if (rates || player) {
+        if (rates || player || vault) {
           const option = $(`${type}-option`);
           option.hidden = option.disabled = false;
         }
@@ -235,7 +252,7 @@ export function bindWidgetEditing(store, refresh) {
         if (rates) ratePairs.fill(item.pairs);
         else if (player) fields.playlist.value = playlistUrl(item.playlistId);
         else if (folder) fields.folderTitle.value = item.title;
-        else {
+        else if (!vault) {
           fields.title.value = item.title;
           fields.url.value = item.url;
         }
@@ -252,6 +269,7 @@ export function bindWidgetEditing(store, refresh) {
           : isFolder(item) ? `Папка «${item.title}» будет удалена, если она пустая.`
             : isRates(item) ? 'Виджет курсов валют будет удалён с доски.'
               : isPlayer(item) ? 'Плеер YouTube будет удалён с доски.'
+              : isVault(item) ? 'Виджет passwordSafe будет удалён с доски.'
               : `Ярлык «${item.title}» будет удалён с панели.`;
       });
     },

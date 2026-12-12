@@ -656,6 +656,46 @@ try {
   doc=frame.contentDocument; await until(playerCard);
   playerButton().click();
   await until(() => playerFrame()?.src.includes('PLReplacement123'));
+  openSettings();
+  doc.querySelector('#add-widget').click();
+  const vaultForm = doc.querySelector('#shortcut-form');
+  vaultForm.elements.widgetType.value = 'vault';
+  vaultForm.elements.widgetType.dispatchEvent(new frame.contentWindow.Event('change'));
+  vaultForm.requestSubmit();
+  const vaultTile = () => doc.querySelector('#board .vault-card');
+  await until(vaultTile);
+  const vaultPopup = doc.querySelector('#vault-dialog');
+  const vaultStatus = doc.querySelector('#vault-status');
+  const vaultRows = () => [...doc.querySelectorAll('#vault-records tr')];
+  vaultTile().click();
+  await until(() => vaultStatus.textContent.includes('Подключите passwordSafe'));
+  doc.querySelector('#vault-settings').click();
+  doc.querySelector('#vault-key').value = 'a'.repeat(32) + '.' + 'b'.repeat(64);
+  doc.querySelector('#vault-connect').click();
+  await until(() => doc.querySelector('#vault-connection-status').textContent === 'passwordSafe подключён.');
+  if (doc.querySelector('#vault-key').value) throw Error('The key input was not cleared');
+  vaultForm.requestSubmit();
+  await until(() => !vaultForm.closest('dialog').open);
+  vaultTile().click();
+  await until(() => vaultRows().length === 2);
+  if (frame.contentWindow.vaultOffsets.join() !== '0,1' || frame.contentWindow.vaultPasswordReads !== 0 ||
+      doc.querySelector('#vault-records b')) throw Error('The vault did not load metadata as text across both pages');
+  const vaultSearch = doc.querySelector('#vault-search');
+  vaultSearch.value = 'ВТОРАЯ';
+  vaultSearch.dispatchEvent(new frame.contentWindow.Event('input'));
+  if (vaultRows().length !== 1) throw Error('Vault search did not filter the list');
+  vaultRows()[0].querySelector('button').click();
+  if (!doc.querySelector('#vault-visit').disabled) throw Error('An unsafe service URL can be opened');
+  doc.querySelector('#vault-clear').click();
+  vaultRows()[0].querySelector('button').click();
+  doc.querySelector('#vault-copy-login').click();
+  await until(() => vaultStatus.textContent === 'Логин скопирован.');
+  doc.querySelector('#vault-copy-password').click();
+  await until(() => vaultStatus.textContent === 'Пароль скопирован.');
+  if (frame.contentWindow.vaultPasswordReads !== 1 || frame.contentWindow.clipboardWrites.length !== 2 ||
+      doc.querySelector('#vault-visit').disabled) throw Error('Vault row actions did not use the selected entry');
+  vaultPopup.close();
+  await until(() => vaultRows().length === 0);
   document.querySelector('#result').textContent='PASS';
 } catch(error) { document.querySelector('#result').textContent='FAIL: '+error.message; }
 await fetch('/result', {method:'POST', body:document.querySelector('#result').textContent});
@@ -664,11 +704,20 @@ const bridge = `window.updateChecks = 0;
 window.optionalHostPermissions = ['http://*/*', 'https://*/*'];
 window.serviceChecks = [];
 window.rateRequests = [];
+window.vaultOffsets = [];
+window.vaultPasswordReads = 0;
+window.clipboardWrites = [];
+let vaultConnected = false;
+Object.defineProperty(navigator, 'clipboard', {value: {
+  async writeText(value) { if (value !== 'test login') throw Error('Wrong login'); window.clipboardWrites.push('login'); },
+  async write(items) { if (await (await items[0].getType('text/plain')).text() !== 'test password') throw Error('Wrong password'); window.clipboardWrites.push('password'); }
+}});
 const serviceOrigins = new Set();
 const permissionAdded = new Set(), permissionRemoved = new Set();
 const permissions = {
   async contains({origins}) { return origins.every(origin => serviceOrigins.has(origin)); },
-  async request({origins}) {
+  async request({origins, permissions}) {
+    if (permissions?.join() === 'nativeMessaging') return true;
     if (window.permissionRequestError) throw Error(window.permissionRequestError);
     if (window.denyPermissions) return false;
     window.requestedServiceOrigins = origins;
@@ -710,7 +759,24 @@ window.fetch = async (url, options) => {
 Object.defineProperty(window, 'chrome', {value: {permissions, declarativeNetRequest: {
 async updateSessionRules({addRules}) { window.playerRules = addRules ?? []; }
 }, runtime: {
-id: 'abcdefghijklmnopabcdefghijklmnop', getManifest: () => ({version:'0.4.9', optional_host_permissions: window.optionalHostPermissions}), getURL: path => new URL(path, location.origin).href}, storage: {local: {
+id: 'abcdefghijklmnopabcdefghijklmnop',
+getManifest: () => ({version:'0.4.9', optional_host_permissions: window.optionalHostPermissions}),
+getURL: path => new URL(path, location.origin).href,
+async sendMessage(message) {
+  switch (message.operation) {
+    case 'status': return {ok:true, connected:vaultConnected};
+    case 'connect': vaultConnected = message.key?.length === 97; return {ok:vaultConnected};
+    case 'list':
+      if (!vaultConnected) return {ok:false, error:'disconnected'};
+      window.vaultOffsets.push(message.offset);
+      return message.offset === 0
+        ? {ok:true, records:[{id:'one', name:'<b>Первая</b>', site:'https://example.test/', login:'test login'}], next_offset:1}
+        : {ok:true, records:[{id:'two', name:'Вторая', site:'javascript:alert(1)', login:''}], next_offset:null};
+    case 'password':
+      window.vaultPasswordReads++;
+      return message.id === 'one' ? {ok:true, password:'test password'} : {ok:false, error:'missing'};
+  }
+}}, storage: {local: {
 async get(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); return key===null ? state : {[key]:state[key]}; },
 async set(items) { localStorage.dashboard=JSON.stringify({...JSON.parse(localStorage.dashboard ?? '{}'), ...items}); },
 async remove(key) { const state=JSON.parse(localStorage.dashboard ?? '{}'); delete state[key]; localStorage.dashboard=JSON.stringify(state); }
@@ -795,7 +861,7 @@ try {
     const diagnostics = stderr.split('\n').filter(line => line.includes('CONSOLE') && !line.includes('favicon.ico')).slice(-20).join('\n');
     assert.equal(outcome, 'PASS', `${outcome}\n${diagnostics}`);
     assert.ok(manifest.permissions?.includes('favicon'), 'Manifest must allow the Chrome favicon fallback');
-    console.log('PASS: Chrome verified board and folders, service indicators, vertical text fitting, favicons, currency rates, YouTube widget and JSON import/export (test APIs).');
+    console.log('PASS: Chrome verified board and folders, service indicators, vertical text fitting, favicons, currency rates, YouTube, passwordSafe and JSON import/export (test APIs).');
   } finally {
     clearTimeout(timer);
     child.kill();

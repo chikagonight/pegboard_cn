@@ -2,10 +2,11 @@ import { arrange, findFreePosition } from './layout.mjs';
 
 import { isRates } from './rates.mjs';
 import { isPlayer } from './youtube.mjs';
+import { isVault } from './passwordsafe.mjs';
 
 export const folderPrefix = 'folder:';
 export const isFolder = item => item.id.startsWith(folderPrefix);
-export const canPlaceInFolder = item => !isFolder(item) && !isRates(item) && !isPlayer(item);
+export const canPlaceInFolder = item => !isFolder(item) && !isRates(item) && !isPlayer(item) && !isVault(item);
 
 export function createFolder(rawTitle) {
   const title = rawTitle.trim();
